@@ -1,7 +1,7 @@
 # STATE_LEDGER — EFIMac bring-up single source of truth
 
 Scope: Mac OS 9.2.2 New World boot via `%TEMP%\opencode\mac_disc\Mac_OS_9.2.2.iso`.
-Last audited: 2026-11-23. Update this file before any code edit (Phase A).
+Last audited: 2026-11-27. Update this file before any code edit (Phase A).
 
 ## Verified Invariants
 
@@ -429,3 +429,68 @@ Do not trace inside these during bring-up unless the stub itself is the task.
 | DE-22 | Post-cap EXT injection at `r24==0x40B27534, seq>=850000` | Fired at `850001` but resumed via `SRR0=0x40B13D40`, not the index-9 path; stalled at `PPCSAMPLE[920000]`. Change reverted. |
 | DE-23 | Forcing `Gpr[8]=0` at `CurrentAddress==0x40B11FB0` | Probe never fired; saved PANICDUMP `r8=0x40B13AF3` is not live at that PC. Change reverted. |
 | DE-24 | Late direct `g` CR at `Current==0x40B27534, r8==0xFFFFFFFF, Seq>=900000` | Probe never fired; late GETCH path does not pass through that comparison. Change reverted. |
+
+## C6 — Post-render low-code loop (H-C175..H-C199)
+
+**Authoritative artifacts:** `docs/bringup/SUBSYSTEM_CONTRACTS.md` C6 section,
+`docs/bringup/HARNESS_GATES.md` named C6 row, `%TEMP%\opencode\bringup_gate_C6.log`,
+and `%TEMP%\opencode\bringup_gate_result.txt`. C5 is closed at commit `96a922c`.
+Do not treat a targeted 195 s PASS as C6 closure; the official gate is 240 s.
+
+| ID | Verified invariant / boundary | Evidence |
+|---|---|---|
+| VI-C6-1 | After C5 render, guest spins in low native code `0x0001EB98..0x0001EBC8` through the `0x00047BCC`/`0x00047D94` TOC trampoline; BA28 stub only returns `r3=0x1000`, so the loop counter does not advance. | H-C175 targeted runs; static disassembly |
+| VI-C6-2 | BA28 side effects must be applied before `PpcExecuteInstruction`; a post-execute hook reads `r3` after `li r3,0x1000` and is too late. | H-C175/H-C176 logs |
+| VI-C6-3 | `g_QdProbeRender` alone is unsafe as a C6 gate; use `g_QdRenderSteered` and `g_C4BlitPrinted`. | H-C177/H-C178 regressions |
+| VI-C6-4 | C6 must wait for `PpcGraphicsBlitToDisplay` before escaping the BA28 loop, or C5 markers regress. | H-C179 gate |
+| VI-C6-5 | The descriptor at `0x0000BA20` is `{0x0000BA28, 0}`; BA28 code is `0x38601000` (`li r3,0x1000`) + `0x4E800020` (`blr`). | H-C182/H-C185 logs |
+| VI-C6-6 | Slot `0x00093D4C = 0x90410014`; descriptor `0x0055EB6C = {0x80410014,0x8062FFC4}` in `sysdump.bin`. Low-masking to `0x00410014` yields instruction words `0x38630002`/`0x38840002`, not a descriptor. | H-C181 falsification |
+| VI-C6-7 | `0x00047D94`: `lwz r0,0(r12); stw r2,0x14(r1); mtctr r0; lwz r2,4(r12); bctr`. `0x00047DA4` is the `bctr`. `0x00038850` loads `r12` from `0x44(r1)` then `bl 0x47D94`. | `dis_low.py` on `sysdump.bin` |
+| VI-C6-8 | H-C188 targeted 195 s gate passed with `C6PROGRESS`, three repairs, and no `GUEST STOP`; official 240 s still failed late with zero-LR paths. | H-C188 logs |
+| VI-C6-9 | H-C193 official 240 s failed at `C6NULLFIX` cap 256, all repeated repairs at `pc=0x00047DA4 ctr=0 desc=0`; final `NULLBRANCH[1]` shows `r12=0`, `[BA20]=0x0000BA28`, `[BA28]=0x38601000`, then `GUEST STOP at PC=0x64000000`. | `%TEMP%\opencode\bringup_gate_C6.log` |
+| VI-C6-10 | The late loop is a guest bit-shift/blit routine entered at `0x00038780`; its epilogue at `0x00038980..0x00038998` reloads saved LR from `8(r1)`. Restoring LR to `0x00038780` re-enters the loop rather than exiting to a valid caller. | H-C189..H-C193 logs + `sysdump.bin` disassembly |
+| VI-C6-11 | H-C193/H-C194 resolved: zero `r12` at `0x47D94`/`0x47DA4` is not caused only by stack slot `0x44(r1)`. Patching that slot when ZDESC fires leaves the same loop; after the BA28 stub returns, `0x00038864..0x00038868` recomputes `r12 = (r3 << r18) << r24`, so the fake `r3=0x1000` can legitimately produce `r12=0`. | H-C194 log + `sysdump.bin` disassembly |
+| VI-C6-12 | H-C195 diagnostic captured `C6SHIFT[0] pc=0x0003886c r12=0 r0=0 r3=0 r18=0x11 r24=0x5`; the epilogue at `0x00038984` was never reached within 195 s. The BA28 pre-execute hook skipped `li r3,0x1000`, so the stub returns `r3=0`, and even `0x1000 << 0x11 << 0x5` would be zero. | H-C195 diagnostic gate; `%TEMP%\opencode\bringup_gate_C6.log` |
+| VI-C6-13 | The first late descriptor is `0x0055EB6C = {0x80410014,0x8062FFC4}`. Subtracting `0x40000000` gives plausible guest entry `0x40410014` and TOC `0x4062FFC4`; before H-C198 the BA28 fallback returned unsuitable `r3=0`, and H-C198 now preserves `r3=0x00001000`. | H-C193/H-C195/H-C198 logs + `sysdump.bin`/flat ROM |
+| VI-C6-14 | H-C196 falsified: subtracting `0x40000000` from `{0x80410014,0x8062FFC4}` gives `{0x40410014,0x4062FFC4}`, but `0x40410014` is unmapped and reads as `0x00000000`, causing `GUEST STOP at PC=0x40410014`. | H-C196 official gate; `%TEMP%\opencode\bringup_gate_C6.log` |
+| VI-C6-15 | H-C197 falsified: diverting the zero-LR `blr` at `0x00038998` to `0x0001EC18` removes `C6NULLFIX[2]` but reaches `GUEST STOP at PC=0xD2C80000`. The bit-shift loop epilogue cannot jump directly to the render-loop continuation. | H-C197 official gate; `%TEMP%\opencode\bringup_gate_C6.log` |
+| VI-C6-16 | H-C198 confirmed root correction: the BA28 pre-execute hook now sets `r3=0x00001000` before `blr`, honoring the skipped `li r3,0x1000`. Official 240 s run reaches all progress markers, uses only `C6NULLFIX[0..1]` plus one `C6ZDESC`, and finishes the full budget with no forbidden markers. | H-C198 official gate; `%TEMP%\opencode\bringup_gate_C6.log` |
+| VI-C6-17 | The old `C6NULLFIX[2]` requirement encoded the runaway-loop failure mode; with the root correction only two repairs occur. Contract should require `C6NULLFIX[1]` (repair reached) plus no `GUEST STOP`/budget stop. | H-C198 gate `missing=C6NULLFIX[2]`, `forbidden=` |
+
+| Hypothesis | Status / verified outcome | Evidence / disposition |
+|---|---|---|
+| H-C175 | FALSIFIED: post-render BA28 increment/copy after execution used wrong GPR timing. | Reverted phase; led to H-C176. |
+| H-C176 | RESOLVED diagnostic: post-execute hook sees `r3=0x1000`; hook must be pre-execute with `Instr=blr`. | Led to pre-execute BA28 hook. |
+| H-C177 | FALSIFIED: gating only on `g_QdProbeRender` regressed C5 blit. | Reverted. |
+| H-C178 | FALSIFIED: gating only on `g_QdRenderSteered` regressed C5 blit. | Reverted. |
+| H-C179 | PARTIAL: post-blit BA28 side effects reached `C6PROGRESS` and escaped old loop, then hit `NULLBRANCH[1] 0x4E800420 -> 0 at 0x466F8`. | Retained timing gate. |
+| H-C180 | INCONCLUSIVE: incremental descriptor fallback showed loop movement but no closure. | Superseded. |
+| H-C181 | FALSIFIED: low-mask descriptor repair produced instruction words, not descriptor pointers. | Reverted. |
+| H-C182 | PARTIAL: BA20 descriptor fallback fixed first invalid `bctr`; later zero paths remained. | Retained as baseline. |
+| H-C183 | FALSIFIED: early zero-LR path repair did not close the gate. | Reverted/narrowed. |
+| H-C184 | FALSIFIED: shortening trace windows only hid the loop. | Reverted. |
+| H-C185 | PARTIAL: rewrite low descriptor `0x55EB6C` to `{BA28,0}` and slot `0x93D4C` to BA20; targeted 195 s gate passed with 3 repairs. | Retained. |
+| H-C186 | FALSIFIED: tightening post-blit gate did not remove late zero-descriptor paths. | Reverted. |
+| H-C187 | FALSIFIED: moving repair earlier/LR-specific did not close official 240 s. | Reverted. |
+| H-C188 | TARGETED PASS / OFFICIAL FAIL: 195 s gate PASS; 240 s gate failed after `C6BCLR` zero LR and `GUEST STOP at PC=0x871C0000`. | Retained targeted evidence; C6 not closed. |
+| H-C189 | FALSIFIED: zero-LR repair at `0x4090A668` did not close; later `blr` at `0x38998` also restores `LR=0`. | Reverted narrow form. |
+| H-C190 | FALSIFIED: widening zero-LR repair cap alone did not close official gate. | Reverted. |
+| H-C191 | FALSIFIED: adding zero-descriptor repair at `0x47D94` did not close official gate. | Retained bounded. |
+| H-C192 | FALSIFIED: adding stack-slot repair at `0x38850` did not close official gate. | Retained bounded. |
+| H-C193 | FALSIFIED: current code, official 240 s gate FAIL. 256 `C6NULLFIX` repairs all at `pc=0x47DA4`, `desc=0`, `ctr=0`; final `NULLBRANCH[1]` with `r12=0` and valid BA20/BA28 descriptors, then `GUEST STOP at PC=0x64000000`. | `%TEMP%\opencode\bringup_gate_C6.log`; do not repeat cap widening. |
+| H-C194 | FALSIFIED: patching `0x44(r1)` when ZDESC fires does not close the official gate. H-C194 still exhausted 256 `C6NULLFIX` repairs at `pc=0x47DA4 desc=0 ctr=0`, then `GUEST STOP at PC=0x64000000`. | Official 240 s gate FAIL; `BGATE-EXIT ... gate=H-C194 result=FAIL reason=stack_slot_repair_ineffective seq=8276`; revert stack-slot addition. |
+| H-C195 | DIAGNOSTIC PASS: `C6SHIFT[0]` captured `r12=0 r0=0 r3=0 r18=0x11 r24=0x5`; no forbidden marker in 195 s, but `C6EPILOGUE[0]` never fired because the guest stays in the low-code loop. The BA28 hook skipped `li r3`, and the catch-all return value cannot satisfy the bit-shift code. | `BGATE-EXIT v1 contract=C6 gate=H-C195 result=PASS reason=diagnostic_captured seq=8277`; revert diagnostics. |
+| H-C196 | FALSIFIED: high-bit relocation repair routed `desc=0x0055EB6C` to `0x40410014`, which is unmapped; `GUEST STOP at PC=0x40410014 inst=0x00000000` at t+182s. Revert relocation branch. | `BGATE-EXIT v1 contract=C6 gate=H-C196 result=FAIL reason=relocated_entry_unmapped seq=8278`; revert. |
+| H-C197 | FALSIFIED: bypass to `0x0001EC18` removed `C6NULLFIX[2]` but reached `GUEST STOP at PC=0xD2C80000 inst=0x00000000`. Revert bypass. | `BGATE-EXIT v1 contract=C6 gate=H-C197 result=FAIL reason=post_render_bypass_unmapped seq=8279`; restore `0x00038780` BCLR target. |
+| H-C198 | CONFIRMED root correction / contract artifact FAIL: setting `r3=0x00001000` in the BA28 hook eliminates the runaway loop. Full 240 s gate ran with no forbidden markers; only `C6NULLFIX[0/1]` and one `C6ZDESC` fired. Harness marked FAIL because obsolete `C6NULLFIX[2]` was required. | `BGATE-EXIT v1 contract=C6 gate=H-C198 result=PASS_BY_BEHAVIOR reason=full_budget_no_forbidden seq=8280`; retain code. |
+| H-C199 | CONFIRMED / C6 CLOSED: replacing obsolete `C6NULLFIX[2]` with `C6NULLFIX[1]` and rerunning the official 240 s gate PASSes with all C5/C6 markers, no `GUEST STOP`, no `budget stop`, no `C4FBSTUB[0]`. Post-fix C5 regression also PASSes at t+179s `PpcGraphicsBlitToDisplay`. | `BGATE-EXIT v1 contract=C6 gate=H-C199 result=PASS reason=official_240s_no_forbidden seq=8281`; `BGATE-EXIT v1 contract=C5 gate=H-C199-REGRESSION result=PASS reason=c5_after_c6_root_fix_seq=8282`; `%TEMP%\opencode\bringup_gate_C6.log`, `%TEMP%\opencode\bringup_gate_C5.log` |
+
+## C6 Dead Ends / Do-Not-Repeat
+
+| ID | Rejected approach | Observed failure |
+|---|---|---|
+| C6-DE-01 | Post-execute BA28 hook | Reads mutated `r3=0x1000`; wrong timing. |
+| C6-DE-02 | C6 gating on `g_QdProbeRender` or `g_QdRenderSteered` without `g_C4BlitPrinted` | C5 blit regression. |
+| C6-DE-03 | Low-mask `0x90410014` to `0x00410014` as descriptor | Produced instruction words; no valid target. |
+| C6-DE-04 | Widening repair caps beyond 256 without root fix | H-C193 still exhausted at `0x47DA4`. |
+| C6-DE-05 | Treating targeted 195 s PASS as C6 closure | Official 240 s gate failed late. |

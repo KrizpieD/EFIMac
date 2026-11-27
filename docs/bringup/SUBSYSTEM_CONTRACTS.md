@@ -354,3 +354,32 @@ validation beyond 240 s is allowed only after this gate passes.
 **Explicit Non-Goals**
 - Full desktop/Finder completion, sound, network, and general Toolbox coverage.
 - Treating guest-executed synthetic stores as QD rendering.
+
+## C6 — Escape post-render low-code loop
+
+**Status:** CLOSED. H-C198 found the root correction: the BA28 pre-execute
+hook now sets `r3=0x00001000`, honoring the skipped `li r3,0x1000`, which stops
+the runaway descriptor loop after two bounded repairs. H-C199 updated the gate
+to require `C6NULLFIX[1]` instead of the obsolete runaway-loop marker
+`C6NULLFIX[2]`. The official 240 s C6 gate PASSes with all C5/C6 markers and no
+forbidden markers. Desktop/Finder completion remains a later contract. Phase A/closure is
+recorded in `STATE_LEDGER.md` (`VI-C6-1..VI-C6-17`). Cap widening is prohibited.
+
+**Preconditions**
+- C5 official 240 s gate PASS on the same source baseline.
+- `LOWPCHIST`, `QDSTEER`, `QDBRANCH`, and `QDRENDER` probes remain intact.
+- BA28 interception is gated on post-render state so the C5 path is unchanged.
+
+**Postconditions / Pass-Fail Gate**
+```powershell
+& .\scripts\bringup-gate.ps1 -Contract C6 -Seconds 240 `
+  -Require @('QDRENDER','FBWRITE[0]','PpcGraphicsBlitToDisplay','C6PROGRESS','C6NULLFIX[1]','C6AFTERNULL','C6BCLR','C6STACKDESC') `
+  -Forbid @('[FAIL]','GUEST STOP','budget stop','C4FBSTUB[0]')
+```
+Pass requires the guest to emit `C6PROGRESS` at `0x0001EC18` after C5 markers,
+reach the post-C6 progress boundaries, and finish the official 240 s budget with
+no forbidden markers. A targeted 195 s PASS is not sufficient for closure.
+
+**Explicit Non-Goals**
+- Full Finder/desktop UI, sound, network, and general Toolbox coverage.
+- Removing or reordering the timing-critical `LOWPCHIST` probe.

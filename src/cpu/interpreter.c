@@ -1364,6 +1364,13 @@ static UINT32 g_QdBranchPatched = 0;
 static UINT32 g_QdRenderSteered = 0;
 static UINT32 g_LowPcSeen[1024];
 static UINT32 g_LowPcN = 0;
+static UINT32 g_C6Progress = 0;
+static UINT32 g_C6GlueTrace = 0;
+static UINT32 g_C6NullFix = 0;
+static UINT32 g_C6AfterNull = 0;
+static UINT32 g_C6Bclr = 0;
+static UINT32 g_C6ZDesc = 0;
+static UINT32 g_C6StackDesc = 0;
 static UINT32 g_NatCupPtrs[64];    // distinct CallUniversalProc targets seen
 static UINT32 g_NatCupN = 0;       // count of distinct targets logged
 static UINT32 g_DrNativeSteer = 0;    // latched by the tail-A207 0x1B823 write (never reset)
@@ -9521,6 +9528,17 @@ if (Fi == FreePageCount && Fp != 0xFFFFFFFF && FreePageCount < 48) {
                     g_QdBranchPatched = 0u;
                     g_QdRenderSteered = 0u;
                     g_LowPcN = 0u;
+                    g_QdProbeRender = 0u;
+                    g_QdProbePixSrv = 0u;
+                    g_QdProbeBmpWr = 0u;
+                    g_QdProbeGlue = 0u;
+                    g_C6Progress = 0u;
+                    g_C6GlueTrace = 0u;
+                    g_C6NullFix = 0u;
+                    g_C6AfterNull = 0u;
+                    g_C6Bclr = 0u;
+                    g_C6ZDesc = 0u;
+                    g_C6StackDesc = 0u;
                     Pc24 = Np;
                     g_PpcContext.Gpr[24] = Np;
                     g_PpcContext.Lr = 0x40BA7680u;
@@ -10072,6 +10090,85 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
         UINT32 Next = 0;
         EFI_STATUS Status = EFI_SUCCESS;
         if (Current >= 0x00600000 && Current < 0x00A00000) { extern UINT32 g_LastCupSavedLr; if (g_LastCupSavedLr >= 0x40800000 && g_LastCupSavedLr < 0x50C00000) { g_PpcContext.Pc = g_LastCupSavedLr; g_PpcContext.Lr = g_LastCupSavedLr; Current = g_LastCupSavedLr; } else { UINT32 T = (g_PpcContext.Lr >= 0x40800000 && g_PpcContext.Lr < 0x50C00000) ? g_PpcContext.Lr : (Current + 16); g_PpcContext.Pc = T; Current = T; g_PpcContext.Lr = g_LastCupSavedLr; } }
+        if (g_DrNativeHandoff != 0u && g_QdRenderSteered != 0u &&
+            g_C4BlitPrinted != 0u && Current == 0x0000BA28u) {
+            UINT32 GlueLr = g_PpcContext.Lr & 0xFFFFFFFFu;
+            UINT32 Dst = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
+            UINT32 Src = g_PpcContext.Gpr[4] & 0xFFFFFFFFu;
+            if (g_C6GlueTrace < 12u) {
+                Print(L"C6GLUE[%u] LR=0x%08x D=0x%08x S=0x%08x "
+                      L"[D]=0x%08x [S]=0x%08x r27=0x%08x\n",
+                      g_C6GlueTrace, GlueLr, Dst, Src,
+                      CpuRead32(Dst), CpuRead32(Src),
+                      g_PpcContext.Gpr[27] & 0xFFFFFFFFu);
+                g_C6GlueTrace++;
+            }
+            if (GlueLr == 0x0001EBACu) {
+                CpuWrite32(Dst, CpuRead32(Dst) + 1u);
+            } else if (GlueLr == 0x0001EBBCu) {
+                CpuWrite32(Dst, CpuRead32(Src));
+                CpuWrite32(Dst + 4u, CpuRead32(Src + 4u));
+            }
+            g_PpcContext.Gpr[3] = 0x00001000u;
+            Instr = 0x4E800020u;
+        }
+        if (g_C6Progress != 0u && g_C6NullFix < 256u &&
+            Instr == 0x4E800420u) {
+            UINT32 Ctr = g_PpcContext.Ctr & 0xFFFFFFFFu;
+            UINT32 Desc = g_PpcContext.Gpr[12] & 0xFFFFFFFFu;
+            if (Ctr == 0u ||
+                (Ctr >= 0x00A00000u && Ctr < 0x40800000u) ||
+                Ctr >= 0x50C00000u) {
+                Print(L"C6NULLFIX[%u] pc=0x%08x ctr=0x%08x desc=0x%08x "
+                      L"route=0x0000BA20\n",
+                      g_C6NullFix, Current, Ctr, Desc);
+                g_C6NullFix++;
+                if (Desc >= 0x00000040u && Desc < 0x00A00000u) {
+                    CpuWrite32(Desc, 0x0000BA28u);
+                    CpuWrite32(Desc + 4u, 0u);
+                }
+                CpuWrite32(0x00093D4Cu, 0x0000BA20u);
+                g_PpcContext.Gpr[12] = 0x0000BA20u;
+                g_PpcContext.Gpr[0] = 0x0000BA28u;
+                g_PpcContext.Gpr[2] = 0u;
+                g_PpcContext.Ctr = 0x0000BA28u;
+            }
+        }
+        if (g_C6AfterNull == 0u && g_C6NullFix != 0u &&
+            Current == 0x0001A940u) {
+            Print(L"C6AFTERNULL pc=0x0001A940\n");
+            g_C6AfterNull = 1u;
+        }
+        if (g_C6Progress != 0u && g_C6Bclr < 256u &&
+            Instr == 0x4E800020u && g_PpcContext.Lr == 0u) {
+            if (g_C6Bclr == 0u) {
+                Print(L"C6BCLR pc=0x%08x lr=0 restore=0x00038780\n", Current);
+            }
+            g_C6Bclr++;
+            g_PpcContext.Lr = 0x00038780u;
+        }
+        if (g_C6Progress != 0u && g_C6ZDesc < 256u &&
+            Current == 0x00047D94u &&
+            (g_PpcContext.Gpr[12] & 0xFFFFFFFFu) == 0u) {
+            if (g_C6ZDesc == 0u) {
+                Print(L"C6ZDESC pc=0x00047D94 r12=0 route=0x0000BA20\n");
+            }
+            g_C6ZDesc++;
+            g_PpcContext.Gpr[12] = 0x0000BA20u;
+        }
+
+        if (g_C6Progress != 0u && g_C6StackDesc < 256u &&
+            Current == 0x00038850u) {
+            UINT32 Slot = (g_PpcContext.Gpr[1] & 0xFFFFFFFFu) + 0x44u;
+            if (CpuRead32(Slot) == 0u) {
+                if (g_C6StackDesc == 0u) {
+                    Print(L"C6STACKDESC pc=0x00038850 slot=0x%08x "
+                          L"route=0x0000BA20\n", Slot);
+                }
+                g_C6StackDesc++;
+                CpuWrite32(Slot, 0x0000BA20u);
+            }
+        }
         Status = PpcExecuteInstruction(Instr, Current, &Next);
         Executed++;
         if (g_DrNativeHandoff != 0u && g_C4FramebufferWrites != 0u &&
@@ -10411,6 +10508,14 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
                       CpuRead32(QdRec + 0x60u),
                       CpuRead16(QdRec + 0u), CpuRead16(QdRec + 2u),
                       CpuRead16(QdRec + 4u), CpuRead16(QdRec + 6u));
+            }
+            if (g_C6Progress == 0u && Current == 0x0001EC18u &&
+                g_QdRenderSteered != 0u && g_C4BlitPrinted != 0u) {
+                g_C6Progress = 1u;
+                Print(L"C6PROGRESS pc=0x0001EC18 r30=0x%08x r27=0x%08x "
+                      L"r9=0x%08x\n", g_PpcContext.Gpr[30] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[27] & 0xFFFFFFFFu,
+                      CpuRead32((g_PpcContext.Gpr[30] & 0xFFFFFFFFu) + 0x10u));
             }
             if (Current == 0x0001F640u && g_QdProbeRender < 6) {
                 Print(L"  QDRENDER #%u r3=0x%08x r4=0x%08x\n",
