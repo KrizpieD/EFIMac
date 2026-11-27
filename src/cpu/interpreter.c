@@ -1365,6 +1365,9 @@ static UINT32 g_QdRenderSteered = 0;
 static UINT32 g_LowPcSeen[1024];
 static UINT32 g_LowPcN = 0;
 static UINT32 g_C6Progress = 0;
+static UINT32 g_C7Epi = 0;
+static UINT32 g_C8Ret = 0;
+static UINT32 g_C8Hub = 0;
 static UINT32 g_C6GlueTrace = 0;
 static UINT32 g_C6NullFix = 0;
 static UINT32 g_C6AfterNull = 0;
@@ -9539,6 +9542,9 @@ if (Fi == FreePageCount && Fp != 0xFFFFFFFF && FreePageCount < 48) {
                     g_C6Bclr = 0u;
                     g_C6ZDesc = 0u;
                     g_C6StackDesc = 0u;
+                    g_C7Epi = 0u;
+                    g_C8Ret = 0u;
+                    g_C8Hub = 0u;
                     Pc24 = Np;
                     g_PpcContext.Gpr[24] = Np;
                     g_PpcContext.Lr = 0x40BA7680u;
@@ -9891,6 +9897,12 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
                 continue;
             }
         }
+        if (g_C8Ret != 0u && g_C8Hub == 0u &&
+            Current >= 0x40BA7680u && Current <= 0x40BA7684u) {
+            g_C8Hub = 1u;
+            Print(L"C8HUB pc=0x%08x lr=0x%08x pending=%u\n", Current,
+                  g_PpcContext.Lr & 0xFFFFFFFFu, g_NatTermPending);
+        }
         // ---- NATIVE-TERMINAL: the fork's return must not re-enter the DR ----
         // Once the fork has run (g_DrNativeHandoff == 1) the ROM 68K DR is
         // supposed to be left behind permanently. The fork's tail `blr` at
@@ -10142,10 +10154,30 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
         if (g_C6Progress != 0u && g_C6Bclr < 256u &&
             Instr == 0x4E800020u && g_PpcContext.Lr == 0u) {
             if (g_C6Bclr == 0u) {
-                Print(L"C6BCLR pc=0x%08x lr=0 restore=0x00038780\n", Current);
+                Print(L"C6BCLR pc=0x%08x lr=0 restore=%s\n", Current,
+                      g_C7Epi == 0u ? L"0x00038780" : L"suppressed");
             }
             g_C6Bclr++;
-            g_PpcContext.Lr = 0x00038780u;
+            if (g_C7Epi == 0u && g_C8Ret == 0u) {
+                g_PpcContext.Lr = 0x00038780u;
+            }
+        }
+        if (g_C7Epi != 0u && g_C8Ret == 0u && Current == 0x0003898Cu) {
+            Print(L"C8R0FIX pc=0x0003898C r0=0x%08x -> 0x0001B8A0\n",
+                  g_PpcContext.Gpr[0] & 0xFFFFFFFFu);
+            g_PpcContext.Gpr[0] = 0x0001B8A0u;
+        }
+        if (g_C7Epi != 0u && g_C8Ret == 0u && Current == 0x00038998u &&
+            (g_PpcContext.Lr & 0xFFFFFFFFu) == 0x0001B8A0u) {
+            g_C8Ret = 1u;
+            Print(L"C8RET pc=0x00038998 lr=0x0001B8A0\n");
+        }
+        if (g_C8Ret != 0u && Current == 0x0001B930u) {
+            if ((g_PpcContext.Lr & 0xFFFFFFFFu) != 0x40BA7680u) {
+                Print(L"C8TAILFIX pc=0x0001B930 lr=0x%08x -> 0x40BA7680\n",
+                      g_PpcContext.Lr & 0xFFFFFFFFu);
+            }
+            g_PpcContext.Lr = 0x40BA7680u;
         }
         if (g_C6Progress != 0u && g_C6ZDesc < 256u &&
             Current == 0x00047D94u &&
@@ -10516,6 +10548,26 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
                       L"r9=0x%08x\n", g_PpcContext.Gpr[30] & 0xFFFFFFFFu,
                       g_PpcContext.Gpr[27] & 0xFFFFFFFFu,
                       CpuRead32((g_PpcContext.Gpr[30] & 0xFFFFFFFFu) + 0x10u));
+            }
+            if (g_C7Epi == 0u && g_C6Progress != 0u &&
+                Current == 0x00038980u) {
+                UINT32 Frame = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                g_C7Epi = 1u;
+                Print(L"C7EPI pc=0x00038980 r22=0x%08x r23=0x%08x "
+                      L"r24=0x%08x r28=0x%08x r30=0x%08x r31=0x%08x "
+                      L"idx=0x%08x lim=0x%08x lr=0x%08x\n",
+                      g_PpcContext.Gpr[22] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[23] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[24] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[28] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[30] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[31] & 0xFFFFFFFFu,
+                      CpuRead32(Frame + 0x64u), CpuRead32(Frame + 0x40u),
+                      CpuRead32(Frame + 8u));
+                Print(L"C8LRCAND caller_lr=0x%08x caller_toc=0x%08x "
+                      L"grand_lr=0x%08x grand_toc=0x%08x\n",
+                      CpuRead32(Frame + 0xE8u), CpuRead32(Frame + 0xECu),
+                      CpuRead32(Frame + 0xF0u), CpuRead32(Frame + 0xF4u));
             }
             if (Current == 0x0001F640u && g_QdProbeRender < 6) {
                 Print(L"  QDRENDER #%u r3=0x%08x r4=0x%08x\n",

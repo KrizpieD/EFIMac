@@ -494,3 +494,62 @@ Do not treat a targeted 195 s PASS as C6 closure; the official gate is 240 s.
 | C6-DE-03 | Low-mask `0x90410014` to `0x00410014` as descriptor | Produced instruction words; no valid target. |
 | C6-DE-04 | Widening repair caps beyond 256 without root fix | H-C193 still exhausted at `0x47DA4`. |
 | C6-DE-05 | Treating targeted 195 s PASS as C6 closure | Official 240 s gate failed late. |
+
+## C7 — Post-C6 low-code completion (H-C200)
+
+**Authoritative artifacts:** `docs/bringup/SUBSYSTEM_CONTRACTS.md` C7 section,
+`docs/bringup/HARNESS_GATES.md` named C7 row, `%TEMP%\opencode\bringup_gate_C7.log`,
+and `%TEMP%\opencode\bringup_gate_result.txt`. C6 is closed at commit `c5a281f`.
+
+| ID | Verified invariant / boundary | Evidence |
+|---|---|---|
+| VI-C7-1 | H-C199 C6 PASS means no fatal marker in 240 s; the guest still spends the tail of the run in low-code range `0x00038754..0x0003897C`, not at desktop/Finder. | H-C199 gate; `%TEMP%\opencode\bringup_gate_C6.log` |
+| VI-C7-2 | `0x00038780..0x00038998` is a long shift/mask loop: `r28` is an outer decrement, `r23`/`r22` inner counters, `r24`/`r18`/`r19` are shift amounts, `r29`/`r21`/`r20` are source pointers, and `0x0003897C` branches back to `0x00038754` until `[r1+0x64] == [r1+0x40]`. | `sysdump.bin` disassembly `0x38780..0x389A4` |
+| VI-C7-3 | H-C199 tail samples show `r24=0x00100000`, `r12=0x0000BA20`, `r3` alternating `0`/`4`, and `srr0=0x00001032`; no `GUEST STOP` occurs because the loop remains valid guest code. | H-C199 `PPCSAMPLE`/`BSNAP` tail; `%TEMP%\opencode\bringup_gate_C6.log` |
+| VI-C7-4 | The epilogue is `0x00038980: addi r1,r1,0xE0`, `0x00038984: lwz r0,8(r1)`, `0x00038988: lwz r12,4(r1)`, `0x0003898C: mtlr r0`, `0x00038990: lmw r15,-0x44(r1)`, `0x00038994: mtcrf`, `0x00038998: blr`. H-C195 saw this epilogue not reached within 195 s; post-H-C198 it is still not confirmed. | Static disassembly; H-C195/H-C199 logs |
+| VI-C7-5 | H-C200 read-only probe confirmed the epilogue: `C7EPI pc=0x00038980 r22=0 r23=0x20 r24=5 r28=0xFFFFFFFF r30=0 r31=0x0000B940 idx=0 lim=0 lr=0` at t+217s. The loop completes, but the saved caller LR in the current frame is zero. | H-C200 official gate; `%TEMP%\opencode\bringup_gate_C7.log` |
+| VI-C7-6 | Function entry is `0x00038640: mflr r0; stmw r15,-0x44(r1); stw r12,4(r1); stw r0,8(r1); stwu r1,-0xe0(r1)`. The epilogue correctly does `addi r1,r1,0xe0; lwz r0,8(r1)`; a pre-epilogue probe must read caller LR at `r1+0xE8`, not `r1+8`. | `sysdump.bin` disassembly `0x38640..0x38650`, `0x38980..0x38998` |
+| VI-C7-7 | At `0x0003898C` `LOWPCHIST` shows `lr=0x00000000`; H-C200 then sees `C6BCLR pc=0x00038998 lr=0 restore=0x00038780`, so the completed routine re-enters `0x00038780` rather than returning to its caller. | H-C200 gate; `%TEMP%\opencode\bringup_gate_C7.log` |
+
+| Hypothesis | Status / verified outcome | Evidence / disposition |
+|---|---|---|
+| H-C200 | CONFIRMED / C7 CLOSED: `C7EPI` reached at t+217s in the official 240 s gate with no fatal markers. The post-C6 loop is slow but progressive; the remaining defect is a zero caller LR at the epilogue. | `BGATE-EXIT v1 contract=C7 gate=H-C200 result=PASS reason=epilogue_reached_at_t217 seq=8283`; retain probe for H-C201. |
+| H-C201 | CONFIRMED diagnostic: `C8LRCAND caller_lr=0 caller_toc=0 grand_lr=0 grand_toc=0` at the epilogue; no valid saved return address exists in the current or caller frame. The routine must have been entered with LR=0. | `BGATE-EXIT v1 contract=C8 gate=H-C201 result=PASS reason=lr_candidates_all_zero seq=8284`; `%TEMP%\opencode\bringup_gate_C8.log` |
+| H-C202 | FALSIFIED as written: `C8ENTRY` gated on `g_C6Progress != 0` never fired, so the shift function is entered before C6 progress; the epilogue is reached later from inside the same activation. | `BGATE-EXIT v1 contract=C8 gate=H-C202 result=FAIL reason=entry_gate_too_late seq=8285` |
+| H-C203 | FALSIFIED: entry probe gated on post-C5 state also never fires, so the first activation predates QD render; `C7EPI` still fires at t+216s from inside the same activation. | `BGATE-EXIT v1 contract=C8 gate=H-C203 result=FAIL reason=entry_precedes_post_c5_state seq=8286` |
+| H-C204 | FALSIFIED only for a 60 s window: ungated `C8ENTRY` absent there, so the entry occurs later than t+60s. Does not rule out `0x00038640`; next run extends the same bounded probe to the named 240 s budget. | `BGATE-EXIT v1 contract=C8 gate=H-C204 result=FAIL reason=entry_not_in_first_60s seq=8287` |
+| H-C205 | FALSIFIED: `0x00038640` is never executed in the full 240 s; the activation enters at `0x0003873C`, not at the shared prologue. Stop probing `0x00038640`. | `BGATE-EXIT v1 contract=C8 gate=H-C205 result=FAIL reason=entry_not_executed_in_240s seq=8288` |
+| H-C206 | FALSIFIED: `C8LRPATCH frame=0x9F3E slot=0xA026 lr=0x1B8A0` fired at `0x38980`, but the epilogue still reached `C6BCLR pc=0x38998 lr=0`; the guest `lwz r0,8(r1)` did not observe the host memory write. Do not rely on patching the stack slot. | `BGATE-EXIT v1 contract=C8 gate=H-C206 result=FAIL reason=stack_slot_write_not_observed seq=8289` |
+| H-C207 | PARTIAL/FALSIFIED as complete fix: `C8R0FIX` and `C8RET` fired, and execution reached the real caller through `0x1B8A0..0x1B930`, but the fork tail then `blr`'d with `LR=0x4090A658` and stopped at `PC=0x47AE0000`. Returning to `0x1B8A0` is correct; the fork tail's hub LR must also be restored. | `BGATE-EXIT v1 contract=C8 gate=H-C207 result=FAIL reason=fork_tail_bad_lr seq=8290` |
+| H-C208 | CONFIRMED / C8 CLOSED: `C8TAILFIX` repaired the fork-tail LR and `C8HUB` fired at `0x40BA7680` with `pending=0`; official C8 240 s gate PASS with no forbidden markers. C6 regression also PASS. Caveat: the pre-existing NATIVE-TERMINAL re-entry guard aborts PPC execution at the hub, so C9 must handle the second hub arrival. | `BGATE-EXIT v1 contract=C8 gate=H-C208 result=PASS reason=hub_reached_no_forbidden seq=8292`; C6 regression `seq=8291` |
+
+## C8 — Caller LR recovery (H-C201)
+
+**Authoritative artifacts:** `docs/bringup/SUBSYSTEM_CONTRACTS.md` C8 section,
+`docs/bringup/HARNESS_GATES.md` named C8 row, `%TEMP%\opencode\bringup_gate_C8.log`.
+
+| ID | Verified invariant / boundary | Evidence |
+|---|---|---|
+| VI-C8-1 | The zero-LR `blr` at `0x00038998` is reached after a completed loop; C6 repair currently sends it back to `0x00038780`, producing another loop invocation instead of a caller return. | H-C200 `LOWPCHIST`/`C6BCLR` lines |
+| VI-C8-2 | H-C201 extends the read-only `C7EPI` probe with `C8LRCAND`, printing `r1+0xE8` (caller LR slot), `r1+0xF0`, and the two-word caller frame header without changing guest state. | Static prologue/epilogue map; H-C201 gate |
+| VI-C8-3 | All caller LR candidates are zero: `caller_lr=0x00000000 caller_toc=0x00000000 grand_lr=0x00000000 grand_toc=0x00000000`. The zero at `0x00038998` originates at function entry, not from epilogue stack corruption. | H-C201 gate; `%TEMP%\opencode\bringup_gate_C8.log` |
+| VI-C8-4 | The shift function is entered before `C6PROGRESS`; gating an entry probe on `g_C6Progress` suppresses it even though the epilogue fires at t+219s. | H-C202 gate `missing=C8ENTRY` with `C7EPI` present |
+| VI-C8-5 | The activation also predates post-C5 state (`g_C4BlitPrinted`); the long-running function spans from early boot through post-render C6/C7. | H-C203 gate `missing=C8ENTRY` with `C7EPI` present |
+| VI-C8-6 | Static scan found descriptor-like record `0x00511FBC = {0x00038644,0x00000A54}`. Entry `0x38644` is the second prologue instruction (`stmw r15,-0x44(r1)`), skipping `mflr r0`; `r0` is stored as the saved LR at `0x3864C`, explaining a zero saved LR if the entering trampoline leaves `r0=0`. This descriptor is not the observed activation; H-C205 falsified `0x38640` entry. | `sysdump.bin` scan; disassembly `0x38640..0x38650`, `0x511FA8..0x511FD0`; H-C205 |
+| VI-C8-7 | Real activation is `LOWPCHIST[412]` `0x0001B89C: bl 0x0004618C` with `LR=0x0001B8A0`, then `[413..418]` trampoline `0x0004618C: addi r12,r2,0x2B0; lwz r0,0(r12); lwz r12,4(r12); mtctr r0; bctr` to `[419] pc=0x0003873C` with `LR=0x0001B8A0`. The shared prologue at `0x38640` is not executed. | `bringup_gate_C8.log` H-C205; `LOWPCHIST[405..419]` |
+| VI-C8-8 | At `[428]` `0x0003877C: bl 0x00047995` sets `LR=0x00038780` for the inner C6 call; after that inner return the epilogue `mtlr r0` uses a zero saved LR, so the outer return target `0x0001B8A0` must be injected into `Frame+0xE8`. | `LOWPCHIST[428..434]`, `0x38980..0x38998`, `C7EPI`/`C8LRCAND`; disassembly `0x1B8A0` (`lwz r2,0x14(r1)`) |
+| VI-C8-9 | With H-C207, `LOWPCHIST[575..609]` shows the repaired return reaches `0x1B8A0`, follows the `r3==0` branch through `0x1B8CC`, calls the descriptor at `0x4663C`, and reaches the fork tail `0x1B930`. At `[607..609]` LR goes `0 -> 0x4090A658`, and `blr` stops at `PC=0x47AE0000 inst=0`. The pre-existing NATIVE-TERMINAL logic expects this fork tail to return to `0x40BA7680`. | H-C207 gate; `LOWPCHIST[575..610]`; `interpreter.c` NATIVE-TERMINAL comment near line 9898 |
+
+## C9 — Continue past the second hub arrival
+
+**Authoritative artifacts:** `docs/bringup/SUBSYSTEM_CONTRACTS.md` C9 section,
+`docs/bringup/HARNESS_GATES.md` named C9 row, `%TEMP%\opencode\bringup_gate_C8.log`.
+
+| ID | Verified invariant / boundary | Evidence |
+|---|---|---|
+| VI-C9-1 | After H-C208, the program-fragment main return reaches `0x40BA7680` a second time with `g_NatTermPending==0`; the pre-existing re-entry guard then aborts guest execution (`Guest execution stopped after 0 instructions ... Aborted`) even though the gate has no `GUEST STOP`. | Final C8 gate log; `C8HUB pc=0x40BA7680 lr=0x40BA7680 pending=0` plus `NATIVE-TERMINAL RE-ENTRY` |
+| VI-C9-2 | The first NATIVE-TERMINAL arrival already consumed the one-shot and redirected into program fragment main `0x0055EAB0` with `r2=0x0079702C` and `MSR=0x00003002`; the second hub arrival is therefore a different control state and must not reuse the first redirect blindly. | `NATIVE-TERMINAL fork return ...` and `NATIVE-TERMINAL -> program fragment main ...` in final C8 log |
+
+| ID | Hypothesis | Evidence / outcome |
+|---|---|---|
+| H-C209 | OPEN Phase A: identify a valid post-fragment continuation for the second hub arrival (do not simply re-enter `0x0055EAB0` or abort), then propose one bounded contract with a named marker and no `GUEST STOP`/abort. No diagnostic or repair code is authorized yet. | No run yet. |

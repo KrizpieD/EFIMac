@@ -17,6 +17,9 @@ search strategy.
 | Named C4 budget test | 240 | Post-`Priming` H-C133: prove QD install, guest framebuffer writes, and GOP blit | Once per authorized hypothesis, after C3 regression passes |
 | Named C5 budget test | 240 | Post-C4 H-C141: prove QD-rendered framebuffer writes, not the C4 synthetic stub | Once per authorized hypothesis, after C4 validation passes |
 | Named C6 budget test | 240 | Post-C5 H-C175/H-C199: prove the guest exits the BA28 catch-all loop after `QDRENDER` with `C6NULLFIX[1]`, `C6AFTERNULL`, `C6BCLR`, `C6STACKDESC`, and no fatal markers | Once per authorized hypothesis, after C5 validation passes |
+| Named C7 budget test | 240 | Post-C6 H-C200: prove the low-code shift loop reaches its `0x00038980` epilogue after `C6PROGRESS` with no fatal markers | Once per authorized hypothesis, after C6 passes |
+| Named C8 budget test | 240 | Post-C7 H-C208: restore outer LR `0x0001B8A0` and fork-tail hub LR `0x40BA7680`; require `C8RET`/`C8HUB` and no fatal markers | Once per authorized hypothesis, after C7 passes |
+| Named C9 budget test | 240 | Post-C8 H-C209: prove a named continuation after the second `0x40BA7680` arrival without abort or fatal markers | Only after H-C209 defines the marker and postcondition |
 | Soak | 180 | Explicitly requested final validation | Never as discovery |
 
 No multi-minute blind runs. No ad hoc QEMU command loops. Always use

@@ -383,3 +383,77 @@ no forbidden markers. A targeted 195 s PASS is not sufficient for closure.
 **Explicit Non-Goals**
 - Full Finder/desktop UI, sound, network, and general Toolbox coverage.
 - Removing or reordering the timing-critical `LOWPCHIST` probe.
+
+## C7 — Complete the post-C6 low-code shift loop
+
+**Status:** CLOSED. H-C200 confirmed that the low-code shift loop reaches its
+`0x00038980` epilogue at t+217s in the official 240 s gate with no fatal
+markers. The probe exposed a zero caller LR at `0x00038998`; H-C201 moves that
+remaining defect to C8. Phase A/closure is recorded in `STATE_LEDGER.md`
+(`VI-C7-1..VI-C7-7`).
+
+**Preconditions**
+- C6 official 240 s gate PASS on commit `c5a281f` baseline.
+- No changes to C5/C6 guest hooks other than the one-shot C7 probe.
+
+**Postconditions / Pass-Fail Gate**
+```powershell
+& .\scripts\bringup-gate.ps1 -Contract C7 -Seconds 240 `
+  -Require @('QDRENDER','FBWRITE[0]','PpcGraphicsBlitToDisplay','C6PROGRESS','C7EPI') `
+  -Forbid @('[FAIL]','GUEST STOP','budget stop','C4FBSTUB[0]')
+```
+Pass requires the guest to reach the `0x00038980` epilogue after C6 progress
+with no forbidden markers. If `C7EPI` is absent, H-C200 is FALSIFIED and the
+next hypothesis must be based on the recorded loop counters, not cap widening.
+
+**Explicit Non-Goals**
+- Full Finder/desktop UI.
+- Changing the C6 BA28 root fix or removing C5/C6 diagnostics.
+
+## C8 — Restore the low-code caller LR
+
+**Status:** CLOSED. H-C208 restored the fork-tail LR to the NATIVE-TERMINAL
+hub `0x40BA7680`; official C8 240 s gate PASS with `C8RET`/`C8HUB` and no
+forbidden markers, and C6 regression also PASS. The second hub arrival with
+`pending=0` is now C9. Phase A is recorded in `STATE_LEDGER.md`
+(`VI-C7-1..VI-C7-7`, `VI-C8-1..VI-C8-9`, H-C201..H-C208).
+
+**Preconditions**
+- C6 and C7 official 240 s gates PASS.
+- C7 `C7EPI` probe remains read-only.
+
+**Postconditions / Pass-Fail Gate**
+```powershell
+& .\scripts\bringup-gate.ps1 -Contract C8 -Seconds 240 `
+  -Require @('QDRENDER','FBWRITE[0]','PpcGraphicsBlitToDisplay','C6PROGRESS','C7EPI','C8LRCAND','C8RET','C8HUB') `
+  -Forbid @('[FAIL]','GUEST STOP','budget stop','C4FBSTUB[0]')
+```
+Pass requires `C7EPI`/`C8LRCAND` to report the epilogue state, `C8RET` to prove
+the outer LR `0x0001B8A0`, and `C8HUB` to prove the fork tail reached the
+NATIVE-TERMINAL hub `0x40BA7680`, with no forbidden markers.
+
+**Explicit Non-Goals**
+- Full Finder/desktop UI.
+- Restoring an unverified LR value or widening C6 repair caps.
+
+## C9 — Continue past the second hub arrival
+
+**Status:** OPEN / Phase A only. After C8, the program-fragment return reaches
+`0x40BA7680` a second time with `g_NatTermPending==0`, and the existing
+re-entry guard aborts PPC execution. H-C209 must identify a valid continuation
+that leads toward desktop/Finder before any diagnostic or repair code is
+authorized. Phase A is recorded in `STATE_LEDGER.md`
+(`VI-C9-1..VI-C9-2`, H-C209).
+
+**Preconditions**
+- C8 official 240 s gate PASS and C6 regression PASS.
+- No reuse of the first NATIVE-TERMINAL redirect without static evidence.
+
+**Postconditions / Pass-Fail Gate**
+- Not yet defined; H-C209 is read-only and must name the one marker and one
+  postcondition to target before code changes.
+
+**Explicit Non-Goals**
+- Calling this C8 failure; C8's postcondition (hub reached without fatal
+  markers) is already met.
+- Restarting the program fragment at `0x0055EAB0` blindly.
