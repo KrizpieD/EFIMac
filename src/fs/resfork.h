@@ -60,6 +60,33 @@ PpcResForkUnload (
     VOID
     );
 
+/**
+  Extract one resource from an arbitrary fork buffer without installing it.
+  @retval TRUE  resource found and copied
+**/
+BOOLEAN
+PpcResForkExtract (
+    IN  const UINT8* Data,
+    IN  UINTN        Size,
+    IN  UINT32       Type,
+    IN  INT16        Id,
+    OUT UINT8*       Buf,
+    IN  OUT UINTN*   BufSize
+    );
+
+/**
+  Overlay one resource on the currently loaded fork (used for real resources
+  that live in a different file but are requested through the System ref).
+  @retval TRUE  overlay installed
+**/
+BOOLEAN
+PpcResForkInject (
+    IN  UINT32       Type,
+    IN  INT16        Id,
+    IN  const UINT8* Data,
+    IN  UINTN        Size
+    );
+
 /** @retval TRUE if a fork is loaded and its header validates. */
 BOOLEAN
 PpcResForkReady (

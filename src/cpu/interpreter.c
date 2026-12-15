@@ -1164,7 +1164,83 @@ PpcCopyGuestMemory (
 static UINT32 g_LowGlobWatchN;   // (LOWGLOB) capped write log into the A5 globe window
 static UINT32 g_LowGlobDumped;   // (LOWGLOB) one-shot window dump at first CallUniversalProc
 static UINT32 g_LastPc;          // branch source (previous executed PC)
-static UINT32 CpuRead16 (UINT32 A) { return ((UINT32)g_ReadByte(A) << 8) | g_ReadByte(A + 1); }
+static UINT32 g_C9DescReadN = 0;
+static UINT32 g_C9NopRetN = 0;
+static UINT32 g_C9WaitProbeN = 0;
+static UINT32 g_C9ResGetN = 0;
+static UINT32 g_C9R2BadN = 0;
+static UINT32 g_C9R2TrN = 0;
+static UINT32 g_C9R2PrevVal = 0;
+static UINT32 g_C9R2PrevPc = 0;
+static UINT32 g_C9R2PrevInstr = 0;
+static UINT32 g_C9SlotTrN = 0;
+static UINT32 g_C9SlotPrev = 0;
+static UINT32 g_C9Eb6CFixN = 0;
+static UINT32 g_C9GoodToc = 0;
+static UINT32 g_C9D178FixN = 0;
+static UINT32 g_C9ThunkFixN = 0;
+static UINT32 g_C9StopDescN = 0;
+static UINT32 g_C9StopR12N = 0;
+static UINT32 g_C9StopLastN = 0;
+static UINT32 g_C9R12TrackN = 0;
+static UINT32 g_C9JtWriteN = 0;
+static UINT32 g_C9JtDerefN = 0;
+static UINT32 g_C9Jt2WriteN = 0;
+static UINT32 g_C9CopyN = 0;
+static UINT32 g_C9SecMapN = 0;
+static UINT32 g_C9Frag86N = 0;
+static UINT32 g_C9JtCtxN = 0;
+static UINT32 g_C9TvecPreN = 0;
+static UINT32 g_C9TvecOpN = 0;
+static UINT32 g_C9PcRing[64];
+static UINT32 g_C9PcN = 0;
+static UINT32 g_C9A658N = 0;
+static UINT32 g_C9ListEntryN = 0;
+static UINT32 g_C9LowCallN = 0;
+static UINT32 g_C9NullNativeN = 0;
+static UINT32 g_C9NullStrN = 0;
+static UINT32 g_C9PadWidthN = 0;
+static UINT32 g_C9PadClampN = 0;
+static UINT32 g_C9FmtBadN = 0;
+static UINT32 g_C9VfNullN = 0;
+static UINT32 g_C9VfEntryN = 0;
+static UINT32 g_C9FmtPtr = 0;
+static UINT32 g_C9TvN = 0;
+static UINT32 g_C9TvBadN = 0;
+static UINT32 g_C9TvSlotWN = 0;
+static UINT32 g_C9CtrBadN = 0;
+static UINT32 g_C9NullFmtN = 0;
+static UINT32 g_C9Desc228N = 0;
+static UINT32 C9RecoverDescWord (UINT32 A)
+{
+    UINT32 Base = (A & ~7u) + 4u;
+    UINT32 WordStart, Word, Value;
+    if (Base > 0x4BF6D960u) {
+        Base -= 8u;
+    }
+    if (Base < 0x4BF6D764u || Base > 0x4BF6D95Cu || (Base & 7u) != 4u ||
+        A < Base || A > Base + 7u) {
+        return 0xFFFFFFFFu;
+    }
+    WordStart = (A < Base + 4u) ? Base : Base + 4u;
+    Word      = (A < Base + 4u) ? 0x80BF0808u : Base;
+    Value     = ((A - WordStart) & 2u) ? (Word & 0xFFFFu) : (Word >> 16);
+    if (g_C9DescReadN < 16u) {
+        g_C9DescReadN++;
+        Print(L"C9DESCREAD[%u] a=0x%x pc=0x%x lr=0x%x v=0x%x\n",
+              g_C9DescReadN - 1u, A, g_PpcContext.Pc,
+              g_PpcContext.Lr & 0xFFFFFFFFu, Value);
+    }
+    return Value;
+}
+static UINT32 CpuRead16 (UINT32 A)
+{
+    UINT32 Recovered = C9RecoverDescWord(A);
+    if (Recovered != 0xFFFFFFFFu) {
+        return Recovered;
+    }
+    return ((UINT32)g_ReadByte(A) << 8) | g_ReadByte(A + 1);
+}
 static UINT32 CpuRead32 (UINT32 A) { return (CpuRead16(A) << 16) | CpuRead16(A + 2); }
 static VOID   CpuWrite16(UINT32 A, UINT32 V) {
     if ((A >= 0x00000540u && A < 0x00000600u) ||
@@ -1362,12 +1438,120 @@ static UINT32 g_QdProbeBmpWr  = 0; // QD bitmap write(0x1A974) hit count
 static UINT32 g_QdProbeGlue   = 0; // unbound-import glue stub(0xBA28) hit count
 static UINT32 g_QdBranchPatched = 0;
 static UINT32 g_QdRenderSteered = 0;
+static UINT32 g_QdReturnFrame = 0;
+static UINT32 g_QdReturnToc = 0;
+static UINT32 g_QdReturnDone = 0;
 static UINT32 g_LowPcSeen[1024];
 static UINT32 g_LowPcN = 0;
 static UINT32 g_C6Progress = 0;
 static UINT32 g_C7Epi = 0;
 static UINT32 g_C8Ret = 0;
 static UINT32 g_C8Hub = 0;
+static UINT32 g_C9HubState = 0;
+static UINT32 g_C9Exports = 0;
+static UINT32 g_C9LoopArg = 0;
+static UINT32 g_C9LoopUpp = 0;
+static UINT32 g_C9RectIn = 0;
+static UINT32 g_C9ResArg = 0;
+static UINT32 g_C9ResArg2 = 0;
+static UINT32 g_C9ResImp = 0;
+static UINT32 g_C9DispId = 0;
+static UINT32 g_C9Syn2 = 0;
+static UINT32 g_C9ResUpp = 0;
+static UINT32 g_C9ResSeen = 0;
+static UINT32 g_C9UppInstalled = 0;
+#define C9NULLCUP_MAX 48u
+static UINT32 g_C9NullCupN = 0;
+static UINT32 g_C9NullCupInfo[C9NULLCUP_MAX];
+static UINT32 g_C9NullCupR5[C9NULLCUP_MAX];
+static UINT32 g_C9NullCupR6[C9NULLCUP_MAX];
+static UINT32 g_C9NullCupLr[C9NULLCUP_MAX];
+static UINT32 g_C9NullCupPc[C9NULLCUP_MAX];
+static UINT32 g_C9NullSiteN = 0;
+static UINT32 g_C9NullSitePc[16];
+static UINT32 g_C9NullSiteCtr[16];
+static UINT32 g_C9U1450ArgN = 0;
+static UINT32 g_C9U1450RetN = 0;
+static UINT32 g_C9NrcEnum = 0;
+static UINT32 g_C9GlueN = 0;
+static UINT32 g_C9EvN = 0;
+static UINT32 g_C9EvMapN = 0;
+static UINT32 g_C9EvCallN = 0;
+static UINT32 g_C9EvDispN = 0;
+static UINT32 g_C9GetEvN = 0;
+static UINT32 g_C9WneN = 0;
+static UINT32 g_C9WneUppInstalled = 0;
+static UINT32 g_C9WNHLog = 0;
+static UINT32 g_C9NewDlgPtr = 0;
+static UINT32 g_C9EvFlagN = 0;
+static UINT32 g_C9DlgSlotN = 0;
+static UINT32 g_C9Dlg2N = 0;
+static UINT32 g_C9OuterN = 0;
+static UINT32 g_C9Outer2N = 0;
+static UINT32 g_C9Outer3N = 0;
+static UINT32 g_C9LhaN = 0;
+static UINT32 g_C9StopMemN = 0;
+static UINT32 g_C9StopCallN = 0;
+static UINT32 g_C9StubRetN = 0;
+static UINT32 g_C9EpiN = 0;
+static UINT32 g_C9Epi2N = 0;
+static UINT32 g_C9EpiFixN = 0;
+static UINT32 g_C9LrSlotWN = 0;
+static UINT32 g_C9EntryN = 0;
+static UINT32 g_C9PrevPc = 0;
+static UINT32 g_C9PrevInstr = 0;
+static UINT32 g_C9BrN = 0;
+static UINT32 g_C9PrevFetchPc = 0;
+static UINT32 g_C9PrevFetchInstr = 0;
+static UINT32 g_C9BctrN = 0;
+static UINT32 g_C9ImpCallN = 0;
+static UINT32 g_C9Cup68kN = 0;
+static UINT32 g_C9HostNearN = 0;
+static UINT32 g_C9TvSlotN = 0;
+static UINT32 g_C9IterDumpN = 0;
+static UINT32 g_C9IterFixN = 0;
+static UINT32 g_C9OuterCmpN = 0;
+static UINT32 g_C9Ed54N = 0;
+static UINT32 g_C9Ed54FixN = 0;
+static UINT32 g_C9ZDescCtxN = 0;
+static UINT32 g_C9FeCtxN = 0;
+static UINT32 g_C9FeAllRetN = 0;
+static UINT32 g_C9BlrZCtxN = 0;
+static UINT32 g_C9BlrZFixN = 0;
+static UINT32 g_C9Ed68CtxN = 0;
+static UINT32 g_C9Ed68ZFixN = 0;
+static UINT32 g_C9PostCapN = 0;
+static UINT32 g_C9F518CtxN = 0;
+static UINT32 g_C9F518FixN = 0;
+static UINT32 g_C9RtsDescN = 0;
+static UINT32 g_C9RtsDescFixN = 0;
+static UINT32 g_C9LowBctrN = 0;
+static UINT32 g_C9LowCodeToc = 0;
+static UINT32 g_C9LowTocFixN = 0;
+static UINT32 g_C9LowExitN = 0;
+static UINT32 g_C9LoopRegsN = 0;
+static UINT32 g_C9LoopLateN = 0;
+static UINT32 g_C9LowUppN = 0;
+static UINT32 g_C9PrintfN = 0;
+static UINT32 g_C9FmtArgN = 0;
+static UINT32 g_C9FmtEntryN = 0;
+static UINT32 g_C9LowFirstN = 0;
+static UINT32 g_C9LowEntryN = 0;
+static UINT32 g_C9LowBlrN = 0;
+static UINT32 g_C9FmtWidthFixN = 0;
+static UINT32 g_C9PadLoopN = 0;
+static UINT32 g_C9PadFixN = 0;
+static UINT32 g_C9UppCtxN = 0;
+static UINT32 g_C9UppTocN = 0;
+static UINT32 g_C9DescScanN = 0;
+static UINT32 g_C9UppSeedN = 0;
+static UINT32 g_C9DlgTocCtxN = 0;
+static UINT32 g_C9DlgRetN = 0;
+static UINT32 g_C9DlgRet2N = 0;
+static UINT32 g_C9CupPcN = 0;
+static UINT32 g_C9CupStkN = 0;
+static UINT32 g_C9EvMapPc[128];
+static UINT32 g_C9EvMapCount[128];
 static UINT32 g_C6GlueTrace = 0;
 static UINT32 g_C6NullFix = 0;
 static UINT32 g_C6AfterNull = 0;
@@ -1453,6 +1637,57 @@ static VOID   TaskStoreWatch(UINT32 A, UINT32 V, UINTN Bytes)
 }
 static VOID   CpuWrite32(UINT32 A, UINT32 V)
 {
+    if (g_C9Jt2WriteN < 32u &&
+        ((A >= 0x00798900u && A < 0x00798920u) ||
+         (A >= 0x0079C340u && A < 0x0079C380u))) {
+        Print(L"C9JT2WRITE[%u] pc=0x%08x instr=0x%08x 68kpc=0x%08x "
+              L"lr=0x%08x r1=0x%08x "
+              L"a=0x%08x old=0x%08x new=0x%08x d0=0x%08x a6=0x%08x\n",
+              g_C9Jt2WriteN, g_PpcContext.Pc, CpuRead32(g_PpcContext.Pc),
+              g_M68kContext.PC,
+              g_PpcContext.Lr, g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+              A, CpuRead32(A), V, g_M68kContext.D[0],
+              g_M68kContext.A[6]);
+        g_C9Jt2WriteN++;
+    }
+    if (g_C9TvSlotWN < 12u && A == 0x00798908u) {
+        Print(L"C9TVSLOTW[%u] pc=0x%08x lr=0x%08x old=0x%08x new=0x%08x "
+              L"r1=0x%08x r2=0x%08x\n",
+              g_C9TvSlotWN, g_PpcContext.Pc, g_PpcContext.Lr,
+              CpuRead32(A), V, g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+              g_PpcContext.Gpr[2] & 0xFFFFFFFFu);
+        g_C9TvSlotWN++;
+    }
+    if (g_C9JtWriteN < 32u &&
+        ((A >= 0x00728B40u && A < 0x00728B80u) ||
+         (A >= 0x00798320u && A < 0x00798338u))) {
+        Print(L"C9JTWRITE[%u] pc=0x%08x lr=0x%08x r1=0x%08x "
+              L"a=0x%08x old=0x%08x new=0x%08x\n",
+              g_C9JtWriteN, g_PpcContext.Pc, g_PpcContext.Lr,
+              g_PpcContext.Gpr[1] & 0xFFFFFFFFu, A, CpuRead32(A), V);
+        g_C9JtWriteN++;
+    }
+    {
+        static UINT32 U1000Watch = 0;
+        if (A >= 0x00001000u && A < 0x00001020u && U1000Watch < 32u) {
+            U1000Watch++;
+            Print(L"C9U1000W[%u] pc=0x%08x a=0x%08x old=0x%08x new=0x%08x\n",
+                  U1000Watch - 1u, g_PpcContext.Pc, A, CpuRead32(A), V);
+        }
+    }
+    if (A == 0x00009F06u && g_C9LrSlotWN < 16u) {
+        Print(L"C9LRSLOTW[%u] pc=0x%08x lr=0x%08x old=0x%08x new=0x%08x "
+              L"r1=0x%08x\n",
+              g_C9LrSlotWN, (UINTN)g_PpcContext.Pc,
+              (UINTN)g_PpcContext.Lr, (UINTN)CpuRead32(A), (UINTN)V,
+              (UINTN)g_PpcContext.Gpr[1]);
+        g_C9LrSlotWN++;
+    }
+    if (A == 0x00797060u && g_C9EvFlagN < 16u) {
+        Print(L"C9EVFLAG[%u] pc=0x%08x lr=0x%08x old=0x%08x new=0x%08x\n",
+              g_C9EvFlagN, g_PpcContext.Pc, g_PpcContext.Lr, CpuRead32(A), V);
+        g_C9EvFlagN++;
+    }
     {
         static UINT32 RomWordWatch = 0xFFFFFFFFu;
         if (RomWordWatch == 0xFFFFFFFFu) RomWordWatch = 0u;
@@ -5394,7 +5629,7 @@ g_DrA207Land = 0;
                     g_PpcContext.Lr = CurrentAddress + 4;
                 }
                 if (PpcBranchTaken(BO(w), BI(w))) {
-                    Next = Target;
+                    Next = Target & ~3u;
                 }
                 // DR dispatch trap: if this branch jumps into the kckc-filled
                 // data region below the emulator base, record the snapshot; the
@@ -5701,6 +5936,13 @@ g_DrA207Land = 0;
             UINT32 Ea = EaD(w, RA(w));
             PpcStoreDouble(Ea, PpcFprValue(RS(w)));
             g_PpcContext.Gpr[RA(w)] = Ea;
+        }
+        break;
+    case 58: // lwa
+        {
+            UINT32 Ea = EaD(w, RA(w));
+            PpcKdProfileLoad(Ea, CurrentAddress);
+            g_PpcContext.Gpr[RT(w)] = (UINT32)(INT32)CpuRead32(Ea);
         }
         break;
     // -------- Floating-point X/A-form (opcode 59 single, 63 double) --------
@@ -6660,6 +6902,18 @@ g_DrA207Land = 0;
                 if (Target == 0 || Target < 0x40800000 || Target >= 0x50C00000) {
                     Target = g_PpcContext.Lr;
                 }
+                if ((Target & 0xFFFF0000u) == 0x4E750000u &&
+                    g_PpcContext.Lr >= 0x0055C000u &&
+                    g_PpcContext.Lr <= 0x0055EFFFu) {
+                    if (g_C9StubRetN == 0u) {
+                        Print(L"C9STUBRET[0] pc=0x%x target=0x%x lr=0x%x\n",
+                              CurrentAddress, Target,
+                              (UINTN)g_PpcContext.Lr);
+                    }
+                    g_C9StubRetN++;
+                    Target = g_PpcContext.Lr;
+                    g_PpcContext.Ctr = Target;
+                }
                 if (Target == 0 || Target < 0x40800000 || Target >= 0x50C00000) {
                     Target = CurrentAddress + 4u;
                 }
@@ -6910,6 +7164,7 @@ enum {
     NAT_MEM_H_RES_USE,
     NAT_MEM_H_RES_GET1,
     NAT_MEM_H_RES_GET,
+    NAT_MEM_H_RES_GET_UPP,
     NAT_MEM_H_RES_GETSTR,
     NAT_MEM_H_RES_ERROR,
     NAT_MEM_H_RES_RELEASE,
@@ -6929,6 +7184,7 @@ enum {
     NAT_MEM_H_MENU_DRAWBAR,
 
     /* --- Process / Event / AppleEvents --- */
+    NAT_MEM_H_GETNEWDLG,
     NAT_MEM_H_WNEXT,
     NAT_MEM_H_GETCURPROC,
     NAT_MEM_H_GETFRONTPROC,
@@ -7616,7 +7872,7 @@ NatMemMakeRoutineDesc (
 {
     UINT32 D = NatMemNewBlock (32u, TRUE);
     static UINT32 MrdN = 0;
-    if (MrdN < 24u) {
+    if (MrdN < 48u) {
         MrdN++;
         Print(L"  NRD#%u proc=0x%08x info=%08x isa=%u -> desc=0x%08x "
               L"LR=0x%08x r1=0x%08x\n",
@@ -7659,6 +7915,9 @@ NatCupRun68k (
     UINT32 Sp = 0x00FF0000u;
     UINTN  Executed = 0u;
     UINT32 ResultD0;
+    UINT32 TracePc[80];
+    UINT16 TraceOp[80];
+    UINTN  TraceN = 0u;
     UINT32 LrAtCall = g_PpcContext.Lr & 0xFFFFFFFFu;
     UINT32 SavedPpcLr = g_PpcContext.Lr;
     UINT32 SavedPpcCtr = g_PpcContext.Ctr;
@@ -7753,10 +8012,39 @@ NatCupRun68k (
     }
 
     while (Executed < MaxTotal) {
+        if (CodePtr == 0x0079C360u && TraceN < 80u) {
+            TracePc[TraceN] = g_M68kContext.PC & 0xFFFFFFFFu;
+            TraceOp[TraceN] = M68kReadWord (g_M68kContext.PC);
+            TraceN++;
+        }
+        if (CodePtr == 0x90410010u && g_C9CupPcN < 120u) {
+            UINT32 Pc = g_M68kContext.PC & 0xFFFFFFFFu;
+            UINT16 Op = M68kReadWord (Pc);
+            UINT32 Sp = g_M68kContext.Supervisor ? g_M68kContext.SSP
+                                                 : g_M68kContext.A[7];
+            Print (L"C9CUPPC[%u] pc=0x%08x op=%04x a6=0x%08x sp=0x%08x "
+                   L"d0=0x%08x\n",
+                   g_C9CupPcN, Pc, Op, g_M68kContext.A[6] & 0xFFFFFFFFu,
+                   Sp & 0xFFFFFFFFu, g_M68kContext.D[0] & 0xFFFFFFFFu);
+            if (Pc == 0x4084A232u && Op == 0x4E74u && g_C9CupStkN == 0u) {
+                Print (L"C9CUPSTK[0] pc=0x%08x a6=0x%08x sp=0x%08x "
+                       L"words=%04x,%04x,%04x,%04x,%04x,%04x,%04x,%04x\n",
+                       Pc, g_M68kContext.A[6] & 0xFFFFFFFFu,
+                       Sp & 0xFFFFFFFFu,
+                       M68kReadWord (Sp), M68kReadWord (Sp + 2u),
+                       M68kReadWord (Sp + 4u), M68kReadWord (Sp + 6u),
+                       M68kReadWord (Sp + 8u), M68kReadWord (Sp + 10u),
+                       M68kReadWord (Sp + 12u), M68kReadWord (Sp + 14u));
+                g_C9CupStkN++;
+            }
+            g_C9CupPcN++;
+            Executed += M68kExecuteBlock (1u);
+        } else {
         /* Small batches: M68kExecuteBlock only stops on Halted, so after
            the sentinel STOP fires we may overshoot a few instructions
            (zeros -> ori.b #0,d0); 8-wide batches keep that bounded. */
-        Executed += M68kExecuteBlock (8u);
+        Executed += M68kExecuteBlock (CodePtr == 0x0079C360u ? 1u : 8u);
+        }
         if (g_M68kContext.Stopped &&
             g_M68kContext.PC >= Sentinel &&
             g_M68kContext.PC < Sentinel + 0x80u) {
@@ -7775,6 +8063,7 @@ NatCupRun68k (
             BOOLEAN Ok = (Pc < 0x01000000u) ||
                          (Pc >= 0x40800000u && Pc < 0x41000000u) ||
                          (Pc >= 0x80000000u && Pc < 0x90000000u) ||
+                         (Pc >= 0x90400000u && Pc < 0x90800000u) ||
                          (Pc >= 0xFF000000u);
             if (!Ok) {
                 Outcome = L"wild";
@@ -7794,10 +8083,17 @@ NatCupRun68k (
     if (Outcome == NULL) { Outcome = L"spin"; }
 
     ResultD0 = g_M68kContext.D[0] & 0xFFFFFFFFu;
+    if (CodePtr == 0x0079C360u) {
+        UINTN Ti;
+        for (Ti = 0u; Ti < TraceN; Ti++) {
+            Print(L"C9CUP68KTRACE[%u] pc=0x%08x op=%04x\n",
+                  (UINT64)Ti, TracePc[Ti], (UINT32)TraceOp[Ti]);
+        }
+    }
     if (g_Cup68kCallsTotal <= 150u) {
-        Print (L"    CUP68K#%u -> %s exec=%u pc=0x%08x d0=0x%08x\n",
+        Print (L"    CUP68K#%u -> %s exec=%u pc=0x%08x op=%04x d0=0x%08x\n",
                g_Cup68kCallsTotal, Outcome, (UINT32)Executed,
-               g_M68kContext.PC, ResultD0);
+               g_M68kContext.PC, M68kReadWord (g_M68kContext.PC), ResultD0);
     }
 
     /* A routine that did not return via the sentinel has scribbled on
@@ -8151,6 +8447,65 @@ NatMemDispatchStub (
         }
         break;
     }
+    case NAT_MEM_H_RES_GET_UPP: {
+        PPC_RESOURCE Rsc;
+        UINT32 Type = R5;
+        INT16 Id = (INT16)(R6 & 0xFFFFu);
+        UINT32 Hnd = 0;
+        BOOLEAN Found = FALSE;
+        if (g_C9NrcEnum == 0u && Type == 0x6E726374u) {
+            UINT32 Count = 0;
+            g_C9NrcEnum = 1u;
+            for (UINT32 I = 0; I < 64u; I++) {
+                PPC_RESOURCE Other;
+                if (!PpcResForkGetIndex (Type, (UINT16)I, &Other)) {
+                    break;
+                }
+                Print(L"C9NRCID[%u] id=0x%04x size=%u\n", I,
+                      (UINT16)Other.Id, Other.Size);
+                Count++;
+            }
+            Print(L"C9NRCID type=0x%08x count=%u requested=0x%04x "
+                  L"ref=0x%04x\n",
+                  Type, Count, (UINT16)Id,
+                  PpcResForkCurRef() & 0xFFFFu);
+        }
+        if (PpcResForkGet (Type, Id, &Rsc)) {
+            Found = TRUE;
+            Hnd = NatMemNewHandle (Rsc.Size ? Rsc.Size : 1u, FALSE);
+            if (Hnd != 0) {
+                UINT32 Data = NatMemRead32 (Hnd);
+                UINT32 I;
+                for (I = 0; I < Rsc.Size; I++) {
+                    NatMemWrite8 (Data + I, Rsc.Data[I]);
+                }
+                NatResErrVal = 0;
+            } else {
+                NatResErrVal = 0xFFFFFF40u;
+            }
+        } else {
+            NatResErrVal = 0xFFFFFF40u;
+        }
+        if (g_C9ResUpp == 0u) {
+            g_C9ResUpp = 1u;
+            g_C9ResSeen = 1u;
+            Print(L"C9RESUPP type=0x%08x id=0x%04x handle=0x%08x "
+                  L"size=%u err=0x%08x\n",
+                  Type, (UINT16)Id, Hnd, Hnd != 0u ? Rsc.Size : 0u,
+                  NatResErrVal);
+        }
+        if (g_C9ResGetN < 64u) {
+            UINT32 N = g_C9ResGetN++;
+            Print(L"C9RESGET[%u] type=0x%08x id=0x%04x found=%u "
+                  L"handle=0x%08x size=%u err=0x%08x r3=0x%08x r4=0x%08x "
+                  L"lr=0x%08x\n",
+                  N, Type, (UINT16)Id, Found ? 1u : 0u, Hnd,
+                  Found ? Rsc.Size : 0u, NatResErrVal,
+                  R3, R4, g_PpcContext.Lr & 0xFFFFFFFFu);
+        }
+        Res = Hnd;
+        break;
+    }
     case NAT_MEM_H_RES_GETSTR: {
         /* GetIndString(Str255 theString=R3, short strListID=R4,
            short index=R5): the index-th Pascal string of the 'STR#' resource
@@ -8243,9 +8598,23 @@ NatMemDispatchStub (
         break;
 
     /* ---------- Process / Event / AppleEvents ---------- */
+    case NAT_MEM_H_GETNEWDLG:
+        if (g_C9NewDlgPtr == 0u) {
+            g_C9NewDlgPtr = NatMemNewBlock (0x200u, TRUE);
+        }
+        Print(L"C9NEWDLG ptr=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x lr=0x%08x\n",
+              g_C9NewDlgPtr, R3, R4, R5, g_PpcContext.Lr & 0xFFFFFFFFu);
+        Res = g_C9NewDlgPtr;
+        break;
     case NAT_MEM_H_WNEXT: {
         UINT32 I;
-        if (R4 != 0) { for (I = 0; I < 16u; I++) { NatMemWrite8 (R4 + I, 0u); } }
+        if (g_C9WNHLog < 8u) {
+            g_C9WNHLog++;
+            Print(L"C9WNH[%u] r3=0x%08x r4=0x%08x r5=0x%08x r6=0x%08x "
+                  L"r7=0x%08x\n",
+                  g_C9WNHLog - 1u, R3, R4, R5, R6, R7);
+        }
+        if (R6 != 0) { for (I = 0; I < 16u; I++) { NatMemWrite8 (R6 + I, 0u); } }
         Res = 0;
         break;
     }
@@ -8264,6 +8633,29 @@ NatMemDispatchStub (
         Res = NatMemMakeRoutineDesc (R3, R4, (UINT8)(R5 & 0xFFu));
         break;
     case NAT_MEM_H_CALLUNIVPROC: {
+        if (g_C9ResUpp != 0u && R3 == 0u && g_C9NullCupN < C9NULLCUP_MAX) {
+            UINT32 Pc = g_PpcContext.Pc & 0xFFFFFFFFu;
+            UINT32 Lr = g_PpcContext.Lr & 0xFFFFFFFFu;
+            BOOLEAN Seen = FALSE;
+            for (UINT32 I = 0; I < g_C9NullCupN; I++) {
+                if (g_C9NullCupPc[I] == Pc && g_C9NullCupInfo[I] == R4 &&
+                    g_C9NullCupR5[I] == R5 && g_C9NullCupR6[I] == R6 &&
+                    g_C9NullCupLr[I] == Lr) {
+                    Seen = TRUE;
+                    break;
+                }
+            }
+            if (!Seen) {
+                UINT32 N = g_C9NullCupN++;
+                g_C9NullCupPc[N] = Pc;
+                g_C9NullCupInfo[N] = R4;
+                g_C9NullCupR5[N] = R5;
+                g_C9NullCupR6[N] = R6;
+                g_C9NullCupLr[N] = Lr;
+                Print(L"C9NULLCUP[%u] pc=0x%08x info=0x%08x r5=0x%08x "
+                      L"r6=0x%08x lr=0x%08x\n", N, Pc, R4, R5, R6, Lr);
+            }
+        }
         /* UniversalProcPtr in R3, ProcInfoType in R4. Faithful Mixed-Mode
            dispatch: a UPP is either a RoutineDescriptor (goMixedModeTrap
            0xAAFE at base+0) or a plain procedure / native TVector {entry,toc}.
@@ -8328,7 +8720,7 @@ NatMemDispatchStub (
                 if (IsDesc && CodePtr != 0u) {
                     UINT32 Di;
                     Print(L"    proc@%08x=", CodePtr);
-                    for (Di = 0; Di < 24u; Di += 4u) {
+                    for (Di = 0; Di < 48u; Di += 4u) {
                         Print(L"%08x ", NatMemRead32(CodePtr + Di));
                     }
                     Print(L"\n");
@@ -8393,7 +8785,7 @@ NatMemDispatchStub (
         }
         if (Isa == 0u && CodePtr != 0u) {
             UINT32 FirstWord = NatMemRead32 (CodePtr);
-            static UINT32 Cup68kCallers[24];
+            static UINT32 Cup68kCallers[48];
             static UINT32 Cup68kCallerN = 0;
             static UINT32 Cup68kTotal = 0;
             UINT32 Caller = 0u;
@@ -8405,7 +8797,7 @@ NatMemDispatchStub (
             for (Ci = 0; Ci < Cup68kCallerN; Ci++) {
                 if (Cup68kCallers[Ci] == Caller) { break; }
             }
-            if (Ci == Cup68kCallerN && Cup68kCallerN < 24u) {
+            if (Ci == Cup68kCallerN && Cup68kCallerN < 48u) {
                 Cup68kCallers[Cup68kCallerN++] = Caller;
                 Print(L"  CUP68K(isa0)#%u proc=0x%08x info=%08x first=0x%08x "
                       L"LR=0x%08x caller=0x%08x r1=0x%08x\n",
@@ -8567,6 +8959,20 @@ static void NatCfmPlace(PefFragment *f, UINT32 *bump, UINT32 *entryToc)
             f->secBase[i] = 0;
         }
     }
+    if (f->base == 0x00562D90u && g_C9Frag86N < 4u) {
+        Print(L"C9FRAG86H[%u] expfail=%d failout=0x%x failsrc=0x%x\n",
+              (UINT64)g_C9Frag86N, (INT32)f->expandFail,
+              (UINT32)f->expandFailOut, (UINT32)f->expandFailSrcLen);
+        for (i = 0; i < f->sectionCount; i++) {
+            PefSectionHeader *s = &f->sections[i];
+            Print(L"C9FRAG86[%u.%d] sec=%d kind=%d sb=0x%08x len=0x%x "
+                  L"unp=0x%x pkd=0x%x coff=0x%x def=0x%x\n",
+                  (UINT64)g_C9Frag86N, i, i, (int)s->sectionKind,
+                  f->secBase[i], s->totalLength, s->unpackedLength,
+                  s->containerLength, s->containerOffset, s->defaultAddress);
+        }
+        g_C9Frag86N++;
+    }
     *bump = dataCur;
     f->toc = 0;
     if (f->initSection >= 0 && f->initSection < f->sectionCount &&
@@ -8603,12 +9009,29 @@ NatCfmRelocLog (
     }
 }
 
+static UINT32 NatCfmForkRead32(UINT32 Offset)
+{
+    static UINTN ReadN = 0;
+    if (g_PpcSystemForkCopy != NULL &&
+        (UINT64)Offset + 4u <= (UINT64)g_PpcSystemForkCopyLen) {
+        const UINT8 *P = g_PpcSystemForkCopy + Offset;
+        if (ReadN == 0) {
+            ReadN = 1;
+            Print(L"C9PRISTINE[1] read off=0x%x val=%02x%02x%02x%02x\n",
+                  (UINTN)Offset, P[0], P[1], P[2], P[3]);
+        }
+        return ((UINT32)P[0] << 24) | ((UINT32)P[1] << 16) |
+               ((UINT32)P[2] << 8) | (UINT32)P[3];
+    }
+    return CpuRead32(PPC_OS_RUNTIME_GUEST_BASE + Offset);
+}
+
 static int NatCfmLoadSystem(void)
 {
     UINT8 *file;
     PefFragment *frags;
     NatCfmExport *map;
-    UINTN mapN = 0, i, k;
+    UINTN mapN = 0, i, k, OwnerHits = 0;
     UINT32 bump = NAT_CFM_DATA_BUMP;
     UINT32 entryToc = 0;
     int nf;
@@ -8622,10 +9045,22 @@ static int NatCfmLoadSystem(void)
     map = (NatCfmExport *)NatCfmAlloc(NULL, (UINTN)NAT_CFM_MAXEXPORTS * sizeof(NatCfmExport));
     if (file == NULL || frags == NULL || map == NULL)
         return -1;
-    for (i = 0; i < NAT_CFM_FORK_LEN; i += 4) {
-        UINT32 v = CpuRead32(PPC_OS_RUNTIME_GUEST_BASE + (UINT32)i);
-        file[i + 0] = (UINT8)(v >> 24); file[i + 1] = (UINT8)(v >> 16);
-        file[i + 2] = (UINT8)(v >> 8);  file[i + 3] = (UINT8)v;
+    PeiNull(file, NAT_CFM_FORK_LEN);
+    if (g_PpcSystemForkCopy != NULL && g_PpcSystemForkCopyLen != 0) {
+        UINTN CopyLen = g_PpcSystemForkCopyLen;
+        if (CopyLen > NAT_CFM_FORK_LEN) CopyLen = NAT_CFM_FORK_LEN;
+        CopyMem(file, g_PpcSystemForkCopy, CopyLen);
+        Print(L"C9PRISTINE[0] len=%d used=%d head=%02x%02x%02x%02x\n",
+              (UINT64)g_PpcSystemForkCopyLen, (UINT64)CopyLen,
+              file[0], file[1], file[2], file[3]);
+    } else {
+        for (i = 0; i < NAT_CFM_FORK_LEN; i += 4) {
+            UINT32 v = CpuRead32(PPC_OS_RUNTIME_GUEST_BASE + (UINT32)i);
+            file[i + 0] = (UINT8)(v >> 24); file[i + 1] = (UINT8)(v >> 16);
+            file[i + 2] = (UINT8)(v >> 8);  file[i + 3] = (UINT8)v;
+        }
+        Print(L"C9PRISTINE[0] fallback staged len=%d head=%02x%02x%02x%02x\n",
+              (UINT64)g_PpcSystemForkCopyLen, file[0], file[1], file[2], file[3]);
     }
     PeiNull(frags, (UINTN)NAT_CFM_MAXFRAGS * sizeof(PefFragment));
     for (i = 0; i < NAT_CFM_MAXFRAGS; i++) {
@@ -8644,10 +9079,59 @@ static int NatCfmLoadSystem(void)
         PefFragment *f = &frags[i];
         if (f->sectionCount == 0) continue;
         if (PefExpandSections(f) != 0) {
-            Print(L"  CFM: expand failed frag %u (base 0x%x)\n", (UINT64)i, (UINT32)f->base);
+            Print(L"  CFM: expand failed frag %u (base 0x%x) fail=%d pos=0x%x out=0x%x byte=0x%x src=0x%x dst=0x%x\n",
+                  (UINT64)i, (UINT32)f->base, (INT32)f->expandFail,
+                  (UINT32)f->expandFailPos, (UINT32)f->expandFailOut,
+                  (UINT32)f->expandFailByte, (UINT32)f->expandFailSrcLen,
+                  (UINT32)f->expandFailDstLen);
+            if (i == 42u) {
+                UINT32 DumpOff = f->sections[1].containerOffset +
+                    ((f->expandFailPos >= 16u) ? f->expandFailPos - 16u : 0u);
+                Print(L"C9PEFEXP[0] frag=%u base=0x%x fail=%d pos=0x%x out=0x%x byte=0x%x src=0x%x dst=0x%x\n",
+                      (UINT64)i, (UINT32)f->base, (INT32)f->expandFail,
+                      (UINT32)f->expandFailPos, (UINT32)f->expandFailOut,
+                      (UINT32)f->expandFailByte, (UINT32)f->expandFailSrcLen,
+                      (UINT32)f->expandFailDstLen);
+                for (k = 0; k < 4; k++) {
+                    UINT32 D = DumpOff + (UINT32)k * 16u;
+                    Print(L"C9PEFEXP[%u] off=0x%x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                          (UINT64)(k + 1u), D,
+                          file[D + 0], file[D + 1], file[D + 2], file[D + 3],
+                          file[D + 4], file[D + 5], file[D + 6], file[D + 7],
+                          file[D + 8], file[D + 9], file[D + 10], file[D + 11],
+                          file[D + 12], file[D + 13], file[D + 14], file[D + 15]);
+                }
+            }
             continue;
         }
         NatCfmPlace(f, &bump, &entryToc);
+        {
+            static const UINT32 OwnerTargets[2] = { 0x93AA8u, 0x93CE0u };
+            for (UINTN t = 0; t < 2u; t++) {
+                for (UINTN s = 0; s < (UINTN)f->sectionCount && s < 16u; s++) {
+                    UINT32 SecBase = f->secBase[s];
+                    UINT32 SecLen = f->sections[s].totalLength;
+                    if (SecLen == 0u || OwnerTargets[t] < SecBase ||
+                        OwnerTargets[t] >= SecBase + SecLen) continue;
+                    OwnerHits++;
+                    Print(L"C9OWNER[%u] target=0x%x frag=%u base=0x%x sec=%u base=0x%x off=0x%x toc=0x%x imports=%u\n",
+                          (UINT64)OwnerHits, OwnerTargets[t], (UINT64)i,
+                          (UINT32)f->base, (UINT64)s, SecBase,
+                          OwnerTargets[t] - SecBase, (UINT32)f->toc,
+                          (UINT64)f->symCount);
+                    if (f->imports != NULL) {
+                        UINTN Show = f->symCount;
+                        if (Show > 24u) Show = 24u;
+                        for (UINTN q = 0; q < Show; q++) {
+                            Print(L"C9OWNERI[%u] target=0x%x import[%u] cls=%02x name=%a\n",
+                                  (UINT64)q, OwnerTargets[t], (UINT64)q,
+                                  (UINTN)f->imports[q].cls,
+                                  f->imports[q].name ? f->imports[q].name : "(null)");
+                        }
+                    }
+                }
+            }
+        }
         /* Record the real 'main' transition vector for the OS entry fragment.
            The TVector lives in mainSection at mainOffset; word0 is the entry
            (code section) address, word1 is the TOC (data section) address,
@@ -8694,6 +9178,39 @@ static int NatCfmLoadSystem(void)
             map[mapN].name = f->exports[k].name;
             map[mapN].addr = exAddr;
             mapN++;
+        }
+    }
+    {
+        static const UINT32 Targets[2] = { 0x43ED10u, 0x8182F5F4u };
+        for (i = 0; i < 2u; i++) {
+            UINT32 T = Targets[i];
+            UINTN Hit = 0;
+            for (k = 0; k < (UINTN)nf && !Hit; k++) {
+                PefFragment *f = &frags[k];
+                for (UINTN s = 0; s < (UINTN)f->sectionCount; s++) {
+                    UINT32 SecBase = f->secBase[s];
+                    UINT32 SecLen = f->sections[s].totalLength;
+                    UINT32 Off;
+                    UINT32 Idx;
+                    const char *Name = "(none)";
+                    if (SecLen == 0u || T < SecBase || T >= SecBase + SecLen) continue;
+                    Off = T - SecBase;
+                    Idx = Off / 24u;
+                    if (f->imports != NULL && Idx < (UINT32)f->symCount &&
+                        f->imports[Idx].name != NULL) {
+                        Name = f->imports[Idx].name;
+                    }
+                    Print(L"C9DESCOWNER[%u] target=0x%x frag=%u base=0x%x sec=%u base=0x%x off=0x%x idx=%u imports=%u toc=0x%x name=%a\n",
+                          (UINT64)i, T, (UINT64)k, (UINT32)f->base, (UINT64)s,
+                          SecBase, Off, Idx, (UINT64)f->symCount, (UINT32)f->toc,
+                          Name);
+                    Hit = 1;
+                    break;
+                }
+            }
+            if (!Hit) {
+                Print(L"C9DESCOWNER[%u] target=0x%x none\n", (UINT64)i, T);
+            }
         }
     }
     Print(L"  CFM: %u exports mapped; data bump ends 0x%x; entry frag r2=0x%x\n",
@@ -8863,11 +9380,42 @@ static int NatCfmLoadSystem(void)
         }
 
     }
+    Print(L"C9OWNER[0] hits=%u mapN=%u\n", (UINT64)OwnerHits, (UINT64)mapN);
 
     /* Publish after the CHRP merge so the frag0 loader and pass-2 import
        binding see the info-section providers too. */
     g_NatCfmMap  = map;
     g_NatCfmMapN = mapN;
+    {
+        const UINT32 Target = 0x8182F5F4u;
+        UINTN Hits = 0;
+        for (k = 0; k < mapN && Hits < 8u; k++) {
+            INT64 Delta = (INT64)map[k].addr - (INT64)Target;
+            if (Delta < 0) Delta = -Delta;
+            if (map[k].addr == Target || Delta <= 0x10000) {
+                Print(L"C9DESCMAP[%u] target=0x%x addr=0x%x delta=0x%x name=%a\n",
+                      (UINT64)Hits, Target, (UINT32)map[k].addr,
+                      (UINTN)Delta, map[k].name ? map[k].name : "(null)");
+                Hits++;
+            }
+        }
+        if (Hits == 0) {
+            Print(L"C9DESCMAP[0] target=0x%x none mapN=%u\n",
+                  (UINTN)Target, (UINT64)mapN);
+        }
+    }
+    {
+        static const char *const Names[2] = { "UnprotectCursor", "OffsetRgn" };
+        static const UINT32 DescAddrs[2] = { 0x8182F5F4u, 0x8182F6E8u };
+        for (k = 0; k < 2u; k++) {
+            UINT32 A = NatCfmLookup(map, mapN, Names[k]);
+            UINT32 D0 = CpuRead32(DescAddrs[k]);
+            UINT32 D4 = CpuRead32(DescAddrs[k] + 4u);
+            Print(L"C9IMPADDR[%u] name=%a map=0x%x desc=0x%x words=0x%x,0x%x host=%02x\n",
+                  (UINT64)k, Names[k], A, DescAddrs[k], D0, D4,
+                  (UINTN)NatMemFindHandler(Names[k]));
+        }
+    }
 
     /* Pass 2: resolve imports, relocate and instantiate into guest RAM.
        Started at 1 (not 2) so the second QuickDraw image (frag 1, the NQD/CGS
@@ -8911,14 +9459,73 @@ static int NatCfmLoadSystem(void)
             if (f->expanded[s] == NULL) continue;
             if (f->sections[s].sectionKind == kPefLoaderSection) continue;
             if (f->secBase[s] == 0) continue;
+            if (f->base == 0x00562D90u && s == 1 && g_C9TvecPreN < 2u) {
+                UINT32 To;
+                Print(L"C9TVECPRE[%u] pre=%08x,%08x\n",
+                      (UINT64)g_C9TvecPreN,
+                      PeiBe32((const UINT8 *)(f->expanded[s] + 0x388)),
+                      PeiBe32((const UINT8 *)(f->expanded[s] + 0x38C)));
+                for (To = 0x370u; To < 0x3A0u; To += 4u) {
+                    Print(L"C9TVECS[0x%x]=%08x\n", (UINT64)To,
+                          PeiBe32((const UINT8 *)(f->expanded[s] + To)));
+                }
+                g_C9TvecPreN++;
+            }
             if (PefRelocateSection(f, s, f->expanded[s], imp) != 0) {
                 Print(L"  CFM: RELOC FAIL base=0x%08x sec=%d op=0x%x\n",
                       (UINT32)f->base, s, (UINT32)g_PelFailOp);
             }
+            if (f->base == 0x00562D90u && s == 1 && g_C9TvecOpN < 2u) {
+                UINT32 Di;
+                for (Di = 0; Di < 12u; Di++) {
+                    Print(L"C9CODE[%u] a=0x%x v=0x%08x\n", (UINT64)Di,
+                          0x00566BF0u + Di * 4u,
+                          CpuRead32(0x00566BF0u + Di * 4u));
+                }
+                for (Di = 0; Di < 12u; Di++) {
+                    Print(L"C9TAB[%u] a=0x%x v=0x%08x\n", (UINT64)Di,
+                          0x0079C360u + Di * 4u,
+                          CpuRead32(0x0079C360u + Di * 4u));
+                }
+                g_C9TvecOpN++;
+            }
             b = f->secBase[s];
+            if (g_C9SecMapN < 16u &&
+                ((b <= 0x00010000u && 0x00010000u < b + f->sections[s].totalLength) ||
+                 (b <= 0x00798408u && 0x00798408u < b + f->sections[s].totalLength) ||
+                 (b <= 0x00798900u && 0x00798900u < b + f->sections[s].totalLength) ||
+                 (b <= 0x0079C340u && 0x0079C340u < b + f->sections[s].totalLength))) {
+                Print(L"C9SECMAP[%u] pass=sys frag=%u base=0x%08x sec=%d kind=%d "
+                      L"sb=0x%08x len=0x%x unp=0x%x pkd=0x%x coff=0x%x def=0x%x toc=0x%x\n",
+                      g_C9SecMapN, (UINT64)i, (UINT32)f->base, s,
+                      (int)f->sections[s].sectionKind, b,
+                      f->sections[s].totalLength, f->sections[s].unpackedLength,
+                      f->sections[s].containerLength, f->sections[s].containerOffset,
+                      f->sections[s].defaultAddress, (UINT32)f->toc);
+                g_C9SecMapN++;
+            }
             for (w = 0; w + 4 <= f->sections[s].totalLength; w += 4)
                 CpuWrite32(b + w, PeiBe32((const UINT8 *)(f->expanded[s] + w)));
         }
+    }
+    {
+        UINTN Shown = 0;
+        if (nf > 1 && frags[1].sectionCount > 1) {
+            PefFragment *f = &frags[1];
+            UINT32 SlotBase = f->secBase[1];
+            for (k = 0; k < f->symCount && Shown < 32u; k++) {
+                UINT32 V = CpuRead32(SlotBase + (UINT32)k * 4u);
+                if (V < 0x8182F000u || V >= 0x81830000u) continue;
+                Shown++;
+                Print(L"C9TVECS[%u] name=%a slot=0x%x value=0x%x map=0x%x host=%02x\n",
+                      (UINT64)Shown,
+                      f->imports[k].name ? f->imports[k].name : "(null)",
+                      SlotBase + (UINT32)k * 4u, V,
+                      NatCfmLookup(map, mapN, f->imports[k].name),
+                      (UINTN)NatMemFindHandler(f->imports[k].name));
+            }
+        }
+        Print(L"C9TVECS[0] shown=%u\n", (UINT64)Shown);
     }
     /* Pass 2b: relocate + instantiate the ROM fragments (code stays in the ROM
        window, packed data into the shared bump region). */
@@ -8953,13 +9560,139 @@ static int NatCfmLoadSystem(void)
             if (f->expanded[s] == NULL) continue;
             if (f->sections[s].sectionKind == kPefLoaderSection) continue;
             if (f->secBase[s] == 0) continue;
+            if (f->base == 0x00562D90u && s == 1 && g_C9TvecPreN < 2u) {
+                UINT32 To;
+                Print(L"C9TVECPRE[%u] pre=%08x,%08x\n",
+                      (UINT64)g_C9TvecPreN,
+                      PeiBe32((const UINT8 *)(f->expanded[s] + 0x388)),
+                      PeiBe32((const UINT8 *)(f->expanded[s] + 0x38C)));
+                for (To = 0x370u; To < 0x3A0u; To += 4u) {
+                    Print(L"C9TVECS[0x%x]=%08x\n", (UINT64)To,
+                          PeiBe32((const UINT8 *)(f->expanded[s] + To)));
+                }
+                g_C9TvecPreN++;
+            }
             if (PefRelocateSection(f, s, f->expanded[s], imp) != 0) {
                 Print(L"  CFM: RELOC FAIL base=0x%08x sec=%d op=0x%x\n",
                       (UINT32)f->base, s, (UINT32)g_PelFailOp);
             }
+            if (f->base == 0x00562D90u && s == 1 && g_C9TvecOpN < 2u) {
+                UINT32 Di;
+                for (Di = 0; Di < 12u; Di++) {
+                    Print(L"C9CODE[%u] a=0x%x v=0x%08x\n", (UINT64)Di,
+                          0x00566BF0u + Di * 4u,
+                          CpuRead32(0x00566BF0u + Di * 4u));
+                }
+                for (Di = 0; Di < 12u; Di++) {
+                    Print(L"C9TAB[%u] a=0x%x v=0x%08x\n", (UINT64)Di,
+                          0x0079C360u + Di * 4u,
+                          CpuRead32(0x0079C360u + Di * 4u));
+                }
+                g_C9TvecOpN++;
+            }
             b = f->secBase[s];
+            if (g_C9SecMapN < 16u &&
+                ((b <= 0x00010000u && 0x00010000u < b + f->sections[s].totalLength) ||
+                 (b <= 0x00798408u && 0x00798408u < b + f->sections[s].totalLength) ||
+                 (b <= 0x00798900u && 0x00798900u < b + f->sections[s].totalLength) ||
+                 (b <= 0x0079C340u && 0x0079C340u < b + f->sections[s].totalLength))) {
+                Print(L"C9SECMAP[%u] pass=rom frag=%u base=0x%08x sec=%d kind=%d "
+                      L"sb=0x%08x len=0x%x unp=0x%x pkd=0x%x coff=0x%x def=0x%x toc=0x%x\n",
+                      g_C9SecMapN, (UINT64)i, (UINT32)f->base, s,
+                      (int)f->sections[s].sectionKind, b,
+                      f->sections[s].totalLength, f->sections[s].unpackedLength,
+                      f->sections[s].containerLength, f->sections[s].containerOffset,
+                      f->sections[s].defaultAddress, (UINT32)f->toc);
+                g_C9SecMapN++;
+            }
             for (w = 0; w + 4 <= f->sections[s].totalLength; w += 4)
                 CpuWrite32(b + w, PeiBe32((const UINT8 *)(f->expanded[s] + w)));
+        }
+    }
+    {
+        UINT32 Desc = 0x8182F5F4u;
+        UINTN Hit = 0;
+        for (i = 0; i < (UINTN)rnf && !Hit; i++) {
+            PefFragment *f = &rfrags[i];
+            for (UINTN s = 0; s < (UINTN)f->sectionCount; s++) {
+                UINT32 SecBase = f->secBase[s];
+                UINT32 SecLen = f->sections[s].totalLength;
+                UINT32 Off;
+                UINT32 Idx;
+                const char *Name = "(none)";
+                if (SecLen == 0u || Desc < SecBase || Desc >= SecBase + SecLen) continue;
+                Off = Desc - SecBase;
+                Idx = Off / 24u;
+                if (f->imports != NULL && Idx < (UINT32)f->symCount &&
+                    f->imports[Idx].name != NULL) {
+                    Name = f->imports[Idx].name;
+                }
+                Print(L"C9ROMDESCOWNER[0] target=0x%x frag=%u base=0x%x sec=%u base=0x%x off=0x%x idx=%u imports=%u toc=0x%x name=%a\n",
+                      Desc, (UINT64)i, (UINT32)f->base, (UINT64)s, SecBase, Off,
+                      Idx, (UINT64)f->symCount, (UINT32)f->toc, Name);
+                Hit = 1;
+                break;
+            }
+        }
+        if (!Hit) {
+            Print(L"C9ROMDESCOWNER[0] target=0x%x none\n", Desc);
+        }
+    }
+    {
+        UINT32 Stub = NatMemBindImport (NAT_MEM_H_NONE, "TextFace");
+        UINT32 Desc = 0x8182F5F4u;
+        UINT32 W0 = CpuRead32(Desc);
+        UINT32 W4 = CpuRead32(Desc + 4u);
+        if (Stub != 0u && W0 == 0u && W4 == 0u) {
+            CpuWrite32(Desc, CpuRead32(Stub));
+            CpuWrite32(Desc + 4u, CpuRead32(Stub + 4u));
+            W0 = CpuRead32(Desc);
+            W4 = CpuRead32(Desc + 4u);
+        }
+        Print(L"C9TVSEED[0] name=TextFace desc=0x%x stub=0x%x words=0x%x,0x%x\n",
+              Desc, Stub, W0, W4);
+    }
+    {
+        const UINT32 LowPc = 0x0011E76Cu;
+        UINTN LowHits = 0;
+        for (i = 1; i < (UINTN)nf && LowHits < 8u; i++) {
+            PefFragment *f = &frags[i];
+            for (UINTN s = 0; s < (UINTN)f->sectionCount && LowHits < 8u; s++) {
+                UINT32 SecBase = f->secBase[s];
+                UINT32 SecLen = f->sections[s].totalLength;
+                UINT32 Desc;
+                if (SecLen == 0u || LowPc < SecBase || LowPc >= SecBase + SecLen)
+                    continue;
+                Desc = f->toc + 0x8FCu;
+                g_C9LowCodeToc = f->toc;
+                Print(L"C9LOWTOC[%u] kind=system frag=%u sec=%u base=0x%x "
+                      L"off=0x%x toc=0x%x desc=0x%x w0=0x%x w4=0x%x\n",
+                      (UINT64)LowHits, (UINT64)i, (UINT64)s, SecBase,
+                      LowPc - SecBase, (UINT32)f->toc, Desc,
+                      CpuRead32(Desc), CpuRead32(Desc + 4u));
+                LowHits++;
+            }
+        }
+        for (i = 0; i < (UINTN)rnf && LowHits < 8u; i++) {
+            PefFragment *f = &rfrags[i];
+            for (UINTN s = 0; s < (UINTN)f->sectionCount && LowHits < 8u; s++) {
+                UINT32 SecBase = f->secBase[s];
+                UINT32 SecLen = f->sections[s].totalLength;
+                UINT32 Desc;
+                if (SecLen == 0u || LowPc < SecBase || LowPc >= SecBase + SecLen)
+                    continue;
+                Desc = f->toc + 0x8FCu;
+                g_C9LowCodeToc = f->toc;
+                Print(L"C9LOWTOC[%u] kind=rom frag=%u sec=%u base=0x%x "
+                      L"off=0x%x toc=0x%x desc=0x%x w0=0x%x w4=0x%x\n",
+                      (UINT64)LowHits, (UINT64)i, (UINT64)s, SecBase,
+                      LowPc - SecBase, (UINT32)f->toc, Desc,
+                      CpuRead32(Desc), CpuRead32(Desc + 4u));
+                LowHits++;
+            }
+        }
+        if (LowHits == 0u) {
+            Print(L"C9LOWTOC[0] none for pc=0x%x\n", (UINTN)LowPc);
         }
     }
     Print(L"  CFM: fragments instantiated into guest RAM (bump end 0x%08x)\n",
@@ -8992,6 +9725,22 @@ PpcRunGuest (
     )
 {
     UINTN Executed = 0;
+    g_C9ListEntryN = 0;
+    g_C9LowCallN = 0;
+    g_C9NullNativeN = 0;
+    g_C9NullStrN = 0;
+    g_C9PadWidthN = 0;
+    g_C9PadClampN = 0;
+    g_C9FmtBadN = 0;
+    g_C9VfNullN = 0;
+    g_C9VfEntryN = 0;
+    g_C9FmtPtr = 0;
+    g_C9TvN = 0;
+    g_C9TvBadN = 0;
+    g_C9TvSlotWN = 0;
+    g_C9CtrBadN = 0;
+    g_C9NullFmtN = 0;
+    g_C9Desc228N = 0;
     UINTN TailStart = 0;
     UINTN TailCount = 0;
     static UINT32 TailPc[4096];
@@ -9098,8 +9847,337 @@ static UINT32 RegSyscallSeen = 0;
             Executed++;
             continue;
         }
+        if (g_C9ResUpp != 0u &&
+            (g_PpcContext.Pc & 0xFFFF0000u) == 0x4E750000u &&
+            g_PpcContext.Lr >= 0x0055C000u &&
+            g_PpcContext.Lr <= 0x0055EFFFu) {
+            if (g_C9StubRetN == 0u) {
+                Print(L"C9STUBRET[0] pc=0x%x lr=0x%x\n",
+                      (UINTN)g_PpcContext.Pc, (UINTN)g_PpcContext.Lr);
+            }
+            g_C9StubRetN++;
+            g_PpcContext.Pc = g_PpcContext.Lr;
+            g_PpcContext.Ctr = g_PpcContext.Lr;
+        }
         Instr = CpuRead32(g_PpcContext.Pc);
         Current = g_PpcContext.Pc;
+        if (g_C9JtCtxN != 0u) {
+            g_C9PcRing[g_C9PcN & 63u] = Current;
+            g_C9PcN++;
+        }
+        if (Current == 0x4090A658u) {
+            UINTN Ai;
+            Print(L"C9A658[0] r0=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x "
+                  L"r4=0x%08x r5=0x%08x r11=0x%08x r12=0x%08x "
+                  L"lr=0x%08x ctr=0x%08x\n",
+                  (UINTN)g_PpcContext.Gpr[0], (UINTN)g_PpcContext.Gpr[1],
+                  (UINTN)g_PpcContext.Gpr[2], (UINTN)g_PpcContext.Gpr[3],
+                  (UINTN)g_PpcContext.Gpr[4], (UINTN)g_PpcContext.Gpr[5],
+                  (UINTN)g_PpcContext.Gpr[11], (UINTN)g_PpcContext.Gpr[12],
+                  (UINTN)g_PpcContext.Lr, (UINTN)g_PpcContext.Ctr);
+            Print(L"C9A658MEM");
+            for (Ai = 0; Ai < 12u; Ai++) {
+                Print(L" %08x", (UINTN)CpuRead32(Current - 8u + Ai * 4u));
+            }
+            Print(L"\n");
+            g_C9A658N++;
+        }
+        if ((Current == 0x00110F38u || Current == 0x00110FFCu) &&
+            (g_PpcContext.Gpr[27] & 0xFFFFFFFFu) > 0x00100000u) {
+            if (g_C9PadClampN < 4u) {
+                Print(L"C9PADCLAMP[%u] pc=0x%x r18=0x%x r19=0x%x "
+                      L"r27=0x%x r31=0x%x\n",
+                      (UINT64)g_C9PadClampN, (UINTN)Current,
+                      (UINTN)g_PpcContext.Gpr[18],
+                      (UINTN)g_PpcContext.Gpr[19],
+                      (UINTN)g_PpcContext.Gpr[27],
+                      (UINTN)g_PpcContext.Gpr[31]);
+            }
+            g_C9PadClampN++;
+            g_PpcContext.Gpr[27] = 0;
+        }
+        if (Current == 0x00110FFCu && g_C9PadWidthN < 4u) {
+            Print(L"C9PADWIDTH[%u] r16=0x%x r18=0x%x r19=0x%x r27=0x%x "
+                  L"r28=0x%x r29=0x%x r31=0x%x lr=0x%x\n",
+                  (UINT64)g_C9PadWidthN, (UINTN)g_PpcContext.Gpr[16],
+                  (UINTN)g_PpcContext.Gpr[18], (UINTN)g_PpcContext.Gpr[19],
+                  (UINTN)g_PpcContext.Gpr[27], (UINTN)g_PpcContext.Gpr[28],
+                  (UINTN)g_PpcContext.Gpr[29], (UINTN)g_PpcContext.Gpr[31],
+                  (UINTN)g_PpcContext.Lr);
+            g_C9PadWidthN++;
+        }
+        if ((g_PpcContext.Ctr & 0xFFFFFFFFu) == 0x0010F56Cu &&
+            g_C9CtrBadN < 6u) {
+            Print(L"C9CTRBAD[%u] pc=0x%x lr=0x%x r2=0x%x r3=0x%x "
+                  L"r4=0x%x r5=0x%x r30=0x%x\n",
+                  (UINT64)g_C9CtrBadN, (UINTN)Current,
+                  (UINTN)g_PpcContext.Lr, (UINTN)g_PpcContext.Gpr[2],
+                  (UINTN)g_PpcContext.Gpr[3], (UINTN)g_PpcContext.Gpr[4],
+                  (UINTN)g_PpcContext.Gpr[5], (UINTN)g_PpcContext.Gpr[30]);
+            g_C9CtrBadN++;
+        }
+        if (Current >= 0x0011E700u && Current < 0x0011EA00u &&
+            (g_PpcContext.Gpr[0] & 0xFFFFFFFFu) == 0x0010F56Cu &&
+            g_C9TvBadN < 6u) {
+            Print(L"C9TVBAD[%u] pc=0x%x lr=0x%x r2=0x%x r3=0x%x "
+                  L"r4=0x%x r5=0x%x r30=0x%x\n",
+                  (UINT64)g_C9TvBadN, (UINTN)Current,
+                  (UINTN)g_PpcContext.Lr, (UINTN)g_PpcContext.Gpr[2],
+                  (UINTN)g_PpcContext.Gpr[3], (UINTN)g_PpcContext.Gpr[4],
+                  (UINTN)g_PpcContext.Gpr[5], (UINTN)g_PpcContext.Gpr[30]);
+            g_C9TvBadN++;
+        }
+        if ((Current == 0x0011E780u || Current == 0x0011E8D0u) &&
+            g_C9TvN < 8u) {
+            Print(L"C9TVJUMP[%u] pc=0x%x ctr=0x%x r3=0x%x r4=0x%x "
+                  L"r5=0x%x r12=0x%x r2=0x%x lr=0x%x\n",
+                  (UINT64)g_C9TvN, (UINTN)Current,
+                  (UINTN)g_PpcContext.Ctr, (UINTN)g_PpcContext.Gpr[3],
+                  (UINTN)g_PpcContext.Gpr[4], (UINTN)g_PpcContext.Gpr[5],
+                  (UINTN)g_PpcContext.Gpr[12], (UINTN)g_PpcContext.Gpr[2],
+                  (UINTN)g_PpcContext.Lr);
+            g_C9TvN++;
+        }
+        if (Current == 0x0010F56Cu &&
+            (g_PpcContext.Gpr[1] & 0xFFFFFFFFu) == 0x0000A73Eu) {
+            if (g_C9NullFmtN < 4u) {
+                Print(L"C9VFREDIR[%u] lr=0x%x ctr=0x%x r1=0x%x r3=0x%x "
+                      L"r30=0x%x r2=0x%x\n",
+                      (UINT64)g_C9NullFmtN, (UINTN)g_PpcContext.Lr,
+                      (UINTN)g_PpcContext.Ctr,
+                      (UINTN)g_PpcContext.Gpr[1],
+                      (UINTN)g_PpcContext.Gpr[3],
+                      (UINTN)g_PpcContext.Gpr[30],
+                      (UINTN)g_PpcContext.Gpr[2]);
+            }
+            g_C9NullFmtN++;
+            g_PpcContext.Pc = 0x0010F530u;
+            continue;
+        }
+        if (Current >= 0x0010F500u && Current < 0x0010F5A0u &&
+            g_C9VfEntryN < 12u) {
+            Print(L"C9VFENTER pc=0x%x lr=0x%x r1=0x%x r2=0x%x r3=0x%x "
+                  L"r4=0x%x r5=0x%x r12=0x%x r30=0x%x r31=0x%x ctr=0x%x\n",
+                  (UINTN)Current, (UINTN)g_PpcContext.Lr,
+                  (UINTN)g_PpcContext.Gpr[1], (UINTN)g_PpcContext.Gpr[2],
+                  (UINTN)g_PpcContext.Gpr[3], (UINTN)g_PpcContext.Gpr[4],
+                  (UINTN)g_PpcContext.Gpr[5], (UINTN)g_PpcContext.Gpr[12],
+                  (UINTN)g_PpcContext.Gpr[30],
+                  (UINTN)g_PpcContext.Gpr[31], (UINTN)g_PpcContext.Ctr);
+            g_C9VfEntryN++;
+        }
+        if (Current == 0x0010F530u &&
+            (g_PpcContext.Gpr[3] & 0xFFFFFFFFu) != 0u) {
+            UINT32 Fp = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
+            g_C9FmtPtr = Fp;
+            if (g_C9VfEntryN < 4u) {
+                Print(L"C9VFENTRY[%u] fmt=0x%x lr=0x%x w0=%08x w1=%08x "
+                      L"w2=%08x w3=%08x\n",
+                      (UINT64)g_C9VfEntryN, Fp, (UINTN)g_PpcContext.Lr,
+                      CpuRead32(Fp), CpuRead32(Fp + 4u),
+                      CpuRead32(Fp + 8u), CpuRead32(Fp + 12u));
+            }
+            g_C9VfEntryN++;
+        }
+        if (Current == 0x0010F530u &&
+            (g_PpcContext.Gpr[3] & 0xFFFFFFFFu) == 0u) {
+            if (g_C9VfNullN < 4u) {
+                Print(L"C9VFNULL[%u] lr=0x%x r4=0x%x r5=0x%x r1=0x%x "
+                      L"r30=0x%x\n",
+                      (UINT64)g_C9VfNullN, (UINTN)g_PpcContext.Lr,
+                      (UINTN)g_PpcContext.Gpr[4],
+                      (UINTN)g_PpcContext.Gpr[5],
+                      (UINTN)g_PpcContext.Gpr[1],
+                      (UINTN)g_PpcContext.Gpr[30]);
+            }
+            g_C9VfNullN++;
+            g_PpcContext.Gpr[3] = 0;
+            g_PpcContext.Pc = g_PpcContext.Lr;
+            continue;
+        }
+        if (Current == 0x00110C64u && g_C9FmtBadN < 2u) {
+            UINT32 Fp = g_PpcContext.Gpr[27] & 0xFFFFFFFFu;
+            UINT32 Ap = g_PpcContext.Gpr[21] & 0xFFFFFFFFu;
+            Print(L"C9FMTBAD[%u] fmt=0x%x gfmt=0x%x w0=%08x w1=%08x "
+                  L"w2=%08x w3=%08x argp=0x%x a0=%08x a1=%08x a2=%08x "
+                  L"r18=0x%x r19=0x%x r28=0x%x\n",
+                  (UINT64)g_C9FmtBadN, Fp, g_C9FmtPtr, CpuRead32(Fp),
+                  CpuRead32(Fp + 4u), CpuRead32(Fp + 8u),
+                  CpuRead32(Fp + 12u), (UINTN)g_PpcContext.Gpr[4], Ap,
+                  CpuRead32(Ap), CpuRead32(Ap + 4u),
+                  (UINTN)g_PpcContext.Gpr[18],
+                  (UINTN)g_PpcContext.Gpr[19],
+                  (UINTN)g_PpcContext.Gpr[28]);
+            g_C9FmtBadN++;
+        }
+        if (Current == 0x00110C68u &&
+            ((g_PpcContext.Gpr[31] & 0xFFFFFFFFu) == 0u ||
+             (g_PpcContext.Gpr[31] & 0xFFFFFFFFu) == 0xFFFF0000u)) {
+            PpcWriteGuestByte(0x0000AFF8u, 0);
+            g_PpcContext.Gpr[31] = 0x0000AFF8u;
+            if (g_C9NullStrN < 4u) {
+                Print(L"C9NULLSTR[%u] lr=0x%x r3=0x%x r4=0x%x r25=0x%x "
+                      L"r27=0x%x\n",
+                      (UINT64)g_C9NullStrN, (UINTN)g_PpcContext.Lr,
+                      (UINTN)g_PpcContext.Gpr[3],
+                      (UINTN)g_PpcContext.Gpr[4],
+                      (UINTN)g_PpcContext.Gpr[25],
+                      (UINTN)g_PpcContext.Gpr[27]);
+            }
+            g_C9NullStrN++;
+        }
+        if (Current == 0x00010004u &&
+            (g_PpcContext.Gpr[3] & 0xFFFFFFFFu) == 0u) {
+            if (g_C9NullNativeN < 4u) {
+                Print(L"C9NULLNATIVE[%u] lr=0x%x r3=0 r4=0x%x r5=0x%x "
+                      L"r12=0x%x r2=0x%x\n",
+                      (UINT64)g_C9NullNativeN, (UINTN)g_PpcContext.Lr,
+                      (UINTN)g_PpcContext.Gpr[4],
+                      (UINTN)g_PpcContext.Gpr[5],
+                      (UINTN)g_PpcContext.Gpr[12],
+                      (UINTN)g_PpcContext.Gpr[2]);
+            }
+            g_C9NullNativeN++;
+            g_PpcContext.Pc = g_PpcContext.Lr;
+            g_PpcContext.Gpr[3] = g_PpcContext.Gpr[5] & 0xFFFFFFFFu;
+            continue;
+        }
+        if (Current == 0x00010004u && g_C9ListEntryN == 0u) {
+            g_C9LowCallN = 0;
+        }
+        if (Current == 0x00010004u && g_C9LowCallN < 4u) {
+            UINT32 Cb = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 Ck;
+            Print(L"C9LOWCALL[%u] lr=0x%x r3=0x%x r4=0x%x r5=0x%x "
+                  L"r12=0x%x r2=0x%x\n",
+                  (UINT64)g_C9LowCallN, (UINTN)g_PpcContext.Lr,
+                  (UINTN)g_PpcContext.Gpr[3], (UINTN)g_PpcContext.Gpr[4],
+                  (UINTN)g_PpcContext.Gpr[5], (UINTN)g_PpcContext.Gpr[12], Cb);
+            for (Ck = 0; Ck < 3u; Ck++) {
+                UINT32 Cbase = Cb + (Ck == 0u ? 0xFFFFFE30u :
+                                     (Ck == 1u ? 0u : 0x1D0u));
+                UINT32 Cc = CpuRead32(Cbase + 0x1F30u);
+                UINT32 Cl = CpuRead32(Cbase + 0x26E8u);
+                Print(L"C9LOWCALL[%u] base=0x%x cnt=0x%x lst=0x%x lst2=0x%x\n",
+                      (UINT64)g_C9LowCallN, Cbase, Cc, Cl,
+                      CpuRead32(Cbase + 0x2708u));
+                if (Cl >= 0x00700000u && Cl < 0x00800000u) {
+                    Print(L"C9LOWCALL[%u] e=%08x,%08x,%08x\n",
+                          (UINT64)g_C9LowCallN, CpuRead32(Cl),
+                          CpuRead32(Cl + 4u), CpuRead32(Cl + 8u));
+                }
+            }
+            g_C9LowCallN++;
+        }
+        if (Current == 0x00010014u && g_C9ListEntryN < 4u) {
+            UINT32 Lr3 = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
+            UINT32 Lr2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 Lr5 = g_PpcContext.Gpr[5] & 0xFFFFFFFFu;
+            Print(L"C9LISTENTRY[%u] r3=0x%x key=0x%x idx=0x%x r2=0x%x "
+                  L"lists=0x%x,0x%x counts=0x%x\n",
+                  (UINT64)g_C9ListEntryN, Lr3, CpuRead32(Lr3), Lr5, Lr2,
+                  CpuRead32(Lr2 + 0x26E8u), CpuRead32(Lr2 + 0x2708u),
+                  (Lr5 < 7u) ? CpuRead32(Lr2 + 0x1F30u + Lr5 * 4u) : 0u);
+            if (Lr5 < 7u) {
+                UINT32 Lst = CpuRead32(Lr2 + 0x26E8u + Lr5 * 4u);
+                Print(L"C9LISTENTRY[%u] list=0x%x e0=%08x,%08x,%08x\n",
+                      (UINT64)g_C9ListEntryN, Lst, CpuRead32(Lst),
+                      CpuRead32(Lst + 4u), CpuRead32(Lst + 8u));
+            }
+            g_C9ListEntryN++;
+        }
+        if (Current == 0x0055EAB0u && g_C9BrN < 8u) {
+            Print(L"C9BR[%u] pc=0x%08x prevpc=0x%08x previnst=0x%08x "
+                  L"lr=0x%08x ctr=0x%08x\n",
+                  g_C9BrN, Current, g_C9PrevPc, g_C9PrevInstr,
+                  g_PpcContext.Lr & 0xFFFFFFFFu,
+                  g_PpcContext.Ctr & 0xFFFFFFFFu);
+            g_C9BrN++;
+        }
+        g_C9PrevPc = Current;
+        g_C9PrevInstr = Instr;
+        if (g_C9ResUpp != 0u && g_C9WneN < 16u &&
+            (Current == 0x408FBB14u || Current == 0x408FBB24u)) {
+            UINT32 Ep = (UINT32)(g_PpcContext.Gpr[6] & 0xFFFFFFFFu);
+            if (Current == 0x408FBB14u) {
+                if (!g_C9WneUppInstalled) {
+                    UINT32 StubDesc = NatMemBindImport (NAT_MEM_H_WNEXT,
+                                                         "WaitNextEvent");
+                    UINT32 Proc = CpuRead32 (StubDesc);
+                    UINT32 Upp = NatMemMakeRoutineDesc (Proc, 0x3F90u, 1u);
+                    UINT32 Old = CpuRead32 (0x00000F80u);
+                    CpuWrite32 (0x00000F80u, Upp);
+                    g_C9WneUppInstalled = 1u;
+                    Print(L"C9WNEUPP slot=0x00000F80 was=0x%08x "
+                          L"stub=0x%08x proc=0x%08x upp=0x%08x\n",
+                          Old, StubDesc, Proc, Upp);
+                }
+                Print(L"C9WNE[%u] in upp=0x%08x sleep=0x%08x ep=0x%08x "
+                      L"kind=0x%04x what=0x%08x\n",
+                      g_C9WneN, CpuRead32(0x00000F80u),
+                      g_PpcContext.Gpr[5] & 0xFFFFFFFFu, Ep,
+                      CpuRead16(Ep), CpuRead32(Ep + 8u));
+            } else {
+                g_C9WneN++;
+                Print(L"C9WNE[%u] out ret=0x%08x ep=0x%08x kind=0x%04x "
+                      L"what=0x%08x\n",
+                      g_C9WneN - 1u, g_PpcContext.Gpr[3] & 0xFFFFFFFFu, Ep,
+                      CpuRead16(Ep), CpuRead32(Ep + 8u));
+            }
+        }
+        if (g_C9ResUpp != 0u && Current == 0x0055EE44u &&
+            g_C9GetEvN < 16u) {
+            UINT32 Toc = (UINT32)(g_PpcContext.Gpr[2] & 0xFFFFFFFFu);
+            UINT32 Desc = Toc - 0x1DCu;
+            g_C9GetEvN++;
+            Print(L"C9GETEV[%u] desc=0x%08x w0=0x%08x w1=0x%08x "
+                  L"r3=0x%08x r4=0x%08x r5=0x%08x r6=0x%08x lr=0x%08x\n",
+                  g_C9GetEvN - 1u, Desc, CpuRead32(Desc), CpuRead32(Desc + 4u),
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[6] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+        }
+        if (g_C9ResUpp != 0u && Current == 0x0055E6F0u &&
+            g_C9EvDispN < 64u) {
+            UINT32 Ep = (UINT32)(g_PpcContext.Gpr[3] & 0xFFFFFFFFu);
+            g_C9EvDispN++;
+            Print(L"C9EVDISP[%u] lr=0x%08x ep=0x%08x kind=0x%04x "
+                  L"what=0x%08x\n",
+                  g_C9EvDispN - 1u, g_PpcContext.Lr & 0xFFFFFFFFu, Ep,
+                  CpuRead16(Ep), CpuRead32(Ep + 8u));
+        }
+        if (g_C9ResUpp != 0u && Current == 0x0055CD3Cu &&
+            g_C9EvCallN < 64u) {
+            g_C9EvCallN++;
+            Print(L"C9EVCALL[%u] lr=0x%08x r3=0x%08x r4=0x%08x "
+                  L"r5=0x%08x\n",
+                  g_C9EvCallN - 1u, g_PpcContext.Lr & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu);
+        }
+        if (g_C9ResUpp != 0u && Current >= 0x0055CD00u &&
+            Current < 0x0055CE80u) {
+            UINT32 I, Seen = 0;
+            for (I = 0; I < g_C9EvMapN; I++) {
+                if (g_C9EvMapPc[I] == Current) {
+                    g_C9EvMapCount[I]++;
+                    Seen = 1;
+                    break;
+                }
+            }
+            if (!Seen && g_C9EvMapN < 128u) {
+                UINT32 N = g_C9EvMapN++;
+                g_C9EvMapPc[N] = Current;
+                g_C9EvMapCount[N] = 1u;
+                Print(L"C9EVMAP[%u] pc=0x%08x instr=0x%08x lr=0x%08x "
+                      L"r3=0x%08x\n",
+                      N, Current, Instr, g_PpcContext.Lr & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[3] & 0xFFFFFFFFu);
+            }
+        }
         if (Current == 0x40B12754u &&
             g_PpcContext.Gpr[31] == 0x00009510u &&
             g_PpcContext.Gpr[28] == g_PpcContext.Gpr[29] &&
@@ -9530,6 +10608,9 @@ if (Fi == FreePageCount && Fp != 0xFFFFFFFF && FreePageCount < 48) {
                 if (g_C5SteerArmed != 0u) {
                     g_QdBranchPatched = 0u;
                     g_QdRenderSteered = 0u;
+                    g_QdReturnFrame = 0u;
+                    g_QdReturnToc = 0u;
+                    g_QdReturnDone = 0u;
                     g_LowPcN = 0u;
                     g_QdProbeRender = 0u;
                     g_QdProbePixSrv = 0u;
@@ -9545,6 +10626,63 @@ if (Fi == FreePageCount && Fp != 0xFFFFFFFF && FreePageCount < 48) {
                     g_C7Epi = 0u;
                     g_C8Ret = 0u;
                     g_C8Hub = 0u;
+                    g_C9HubState = 0u;
+                    g_C9Exports = 0u;
+                    g_C9LoopArg = 0u;
+                    g_C9LoopUpp = 0u;
+                    g_C9RectIn = 0u;
+                    g_C9ResArg = 0u;
+                    g_C9ResArg2 = 0u;
+                    g_C9ResImp = 0u;
+                    g_C9DispId = 0u;
+                    g_C9Syn2 = 0u;
+                    g_C9ResUpp = 0u;
+                    g_C9UppInstalled = 0u;
+                    g_C9NullCupN = 0u;
+                    for (UINT32 I = 0; I < C9NULLCUP_MAX; I++) {
+                        g_C9NullCupPc[I] = 0u;
+                        g_C9NullCupInfo[I] = 0u;
+                        g_C9NullCupR5[I] = 0u;
+                        g_C9NullCupR6[I] = 0u;
+                        g_C9NullCupLr[I] = 0u;
+                    }
+                    g_C9NullSiteN = 0u;
+                    for (UINT32 I = 0; I < 16u; I++) {
+                        g_C9NullSitePc[I] = 0u;
+                        g_C9NullSiteCtr[I] = 0u;
+                    }
+                    g_C9U1450ArgN = 0u;
+                    g_C9U1450RetN = 0u;
+                    g_C9NrcEnum = 0u;
+                    g_C9GlueN = 0u;
+                    g_C9EvN = 0u;
+                    g_C9EvMapN = 0u;
+                    g_C9EvCallN = 0u;
+                    g_C9EvDispN = 0u;
+                    g_C9GetEvN = 0u;
+                    g_C9WneN = 0u;
+                    g_C9WneUppInstalled = 0u;
+                    g_C9WNHLog = 0u;
+                    g_C9NewDlgPtr = 0u;
+                    g_C9EvFlagN = 0u;
+                    g_C9DlgSlotN = 0u;
+                    g_C9Dlg2N = 0u;
+                    g_C9OuterN = 0u;
+                    g_C9Outer2N = 0u;
+                    g_C9Outer3N = 0u;
+                    g_C9LhaN = 0u;
+                    g_C9StopMemN = 0u;
+                    g_C9EpiN = 0u;
+                    g_C9Epi2N = 0u;
+                    g_C9BctrN = 0u;
+                    g_C9ImpCallN = 0u;
+                    g_C9Cup68kN = 0u;
+                    g_C9CupPcN = 0u;
+                    g_C9CupStkN = 0u;
+                    for (UINT32 I = 0; I < 128u; I++) {
+                        g_C9EvMapPc[I] = 0u;
+                        g_C9EvMapCount[I] = 0u;
+                    }
                     Pc24 = Np;
                     g_PpcContext.Gpr[24] = Np;
                     g_PpcContext.Lr = 0x40BA7680u;
@@ -9567,7 +10705,7 @@ if (Fi == FreePageCount && Fp != 0xFFFFFFFF && FreePageCount < 48) {
                 // The raw 1:1 fork mirror runs first so the CFM loader's
                 // expanded/relocated images land on top of it.
                 for (UINT32 Mw = 0x00010000u; Mw < 0x002A2B0Au; Mw += 4) {
-                    CpuWrite32(Mw, CpuRead32(PPC_OS_RUNTIME_GUEST_BASE + Mw));
+                    CpuWrite32(Mw, NatCfmForkRead32(Mw));
                 }
                 Print(L"  NATIVE-HANDOFF mirrored fork 0x10000..0x2A2B0A into low "
                       L"RAM (file offset == runtime addr); [0x100000]=0x%08x "
@@ -9603,7 +10741,7 @@ if (Fi == FreePageCount && Fp != 0xFFFFFFFF && FreePageCount < 48) {
                     SysHead = (UINT8 *)PeiAlloc(NULL, 0x50000);
                     if (SysHead != NULL) {
                         for (W = 0; W < 0x50000; W += 4) {
-                            UINT32 V = CpuRead32(PPC_OS_RUNTIME_GUEST_BASE + W);
+                            UINT32 V = NatCfmForkRead32(W);
                             SysHead[W + 0] = (UINT8)(V >> 24);
                             SysHead[W + 1] = (UINT8)(V >> 16);
                             SysHead[W + 2] = (UINT8)(V >> 8);
@@ -9701,7 +10839,7 @@ if (Fi == FreePageCount && Fp != 0xFFFFFFFF && FreePageCount < 48) {
                         // could not run (mirror the missing low helpers and
                         // patch the import slot the fork's loader would).
                         for (UINT32 No = 0x00000320u; No < 0x0001B400u; No += 4) {
-                            CpuWrite32(No, CpuRead32(PPC_OS_RUNTIME_GUEST_BASE + No));
+                            CpuWrite32(No, NatCfmForkRead32(No));
                         }
                         g_PpcContext.Gpr[2] = 0x945F8u;
                         Print(L"  NATIVE-HANDOFF fallback: mirror 0x320..0x1B400, "
@@ -9931,10 +11069,35 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
                           L"r1=0x%08x [r1+8]=0x%08x LR=0x%08x r24=0x%08x "
                           L"r29=0x%08x -> native diag entry 0x100000->0x100010\n",
                           Current, (UINT32)Executed, R1,
-                          CpuRead32(R1 + 8u), g_PpcContext.Lr & 0xFFFFFFFF,
-                          g_PpcContext.Gpr[24] & 0xFFFFFFFF,
-                          g_PpcContext.Gpr[29] & 0xFFFFFFFF);
+                           CpuRead32(R1 + 8u), g_PpcContext.Lr & 0xFFFFFFFF,
+                           g_PpcContext.Gpr[24] & 0xFFFFFFFF,
+                           g_PpcContext.Gpr[29] & 0xFFFFFFFF);
+                    Print(L"C9FIRSTREGS pc=0x%08x r16=0x%08x r17=0x%08x "
+                          L"r18=0x%08x r19=0x%08x r20=0x%08x r21=0x%08x "
+                          L"r22=0x%08x r23=0x%08x r24=0x%08x r25=0x%08x "
+                          L"r26=0x%08x r27=0x%08x r28=0x%08x r29=0x%08x "
+                          L"r30=0x%08x r31=0x%08x slot8=0x%08x "
+                          L"slot78=0x%08x\n",
+                          Current,
+                          g_PpcContext.Gpr[16] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[17] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[18] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[19] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[20] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[21] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[22] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[23] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[24] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[25] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[26] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[27] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[28] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[29] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[30] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[31] & 0xFFFFFFFFu,
+                          CpuRead32(R1 + 8u), CpuRead32(R1 + 0x78u));
                     CpuWrite32(R1 + 8u, 0x00100010u);   // stub returns into the real diag prologue
+
                     if (g_NatCfmMainEntry != 0u) {
                         // Real program-fragment entry: enter the fragment's
                         // 'main' transition vector with its own TOC instead of
@@ -9945,7 +11108,10 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
                         // entry + r2 are fully resolved.
                         NatMemInit ();
                         g_PpcContext.Gpr[2] = g_NatCfmMainToc;
+                        g_PpcContext.Lr = 0x0055EB6Cu;
                         g_PpcContext.Pc = g_NatCfmMainEntry;
+                        Print(L"C9LRFIX[0] entry=0x%08x lr=0x0055EB6C\n",
+                              (UINTN)g_NatCfmMainEntry);
                         // Program fragments use the FPU; the CFM launches
                         // programs with MSR[FP] enabled.  Without it the first
                         // `mffs` raises the FP-unavailable exception and
@@ -9966,6 +11132,81 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
                               L"for entry 0x100000\n", g_NatCfmEntryToc);
                     }
                     g_PpcContext.Pc = 0x00100000u;       // through the stub tail
+                    continue;
+                }
+                if (g_C9HubState == 0u) {
+                    UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                    g_C9HubState = 1u;
+                    Print(L"C9HUBSTATE pc=0x%08x exec=%u r1=0x%08x "
+                          L"[r1+8]=0x%08x r2=0x%08x r16=0x%08x "
+                          L"r24=0x%08x r29=0x%08x r30=0x%08x lr=0x%08x "
+                          L"ctr=0x%08x msr=0x%08x pending=%u "
+                          L"entry=0x%08x\n",
+                          Current, (UINT32)Executed, R1,
+                          CpuRead32(R1 + 8u),
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[16] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[24] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[29] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[30] & 0xFFFFFFFFu,
+                          g_PpcContext.Lr & 0xFFFFFFFFu,
+                          g_PpcContext.Ctr & 0xFFFFFFFFu,
+                          (UINT32)g_PpcContext.Msr, g_NatTermPending,
+                          g_NatCfmMainEntry);
+                    Print(L"C9HUBREGS pc=0x%08x r17=0x%08x r18=0x%08x "
+                          L"r19=0x%08x r20=0x%08x r21=0x%08x r22=0x%08x "
+                          L"r23=0x%08x r24=0x%08x r25=0x%08x r26=0x%08x "
+                          L"r27=0x%08x r28=0x%08x r29=0x%08x r30=0x%08x "
+                          L"r31=0x%08x slot78=0x%08x\n",
+                          Current,
+                          g_PpcContext.Gpr[17] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[18] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[19] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[20] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[21] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[22] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[23] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[24] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[25] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[26] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[27] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[28] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[29] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[30] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[31] & 0xFFFFFFFFu,
+                          CpuRead32(R1 + 0x78u));
+                    if (g_C9Exports == 0u && g_NatCfmEntryFrag != NULL) {
+                        g_C9Exports = 1u;
+                        Print(L"C9EXPORTS count=%u\n",
+                              (UINT32)g_NatCfmEntryFrag->exportCount);
+                        for (UINT32 k = 0;
+                             k < g_NatCfmEntryFrag->exportCount && k < 512u;
+                             k++) {
+                            UINT32 Ea = PefExportAddress(g_NatCfmEntryFrag,
+                                                         &g_NatCfmEntryFrag->exports[k]);
+                            if (Ea >= 0x00100000u && Ea < 0x00101000u) {
+                                const char *Nm = g_NatCfmEntryFrag->exports[k].name;
+                                Print(L"C9EXPORT %a 0x%08x\n",
+                                      Nm != NULL ? Nm : "(null)", Ea);
+                            }
+                        }
+                    }
+                }
+                if (g_QdReturnFrame != 0u && g_QdReturnDone == 0u) {
+                    UINT32 Frame = g_QdReturnFrame;
+                    g_QdReturnDone = 1u;
+                    CpuWrite32(Frame + 8u, 0x0055EB6Cu);
+                    CpuWrite32(0x0055EB6Cu, 0x80410014u);
+                    CpuWrite32(0x0055EB70u, 0x8062FFC4u);
+                    Print(L"C9ORIGRESTORE [0x55EB6C]=0x80410014 "
+                          L"[0x55EB70]=0x8062FFC4\n");
+                    Print(L"C9RETORIG frame=0x%08x [r1+8]=0x0055EB6C "
+                          L"toc=0x%08x -> 0x4090A658 -> 0x55EB6C\n",
+                          Frame, g_QdReturnToc);
+                    g_PpcContext.Gpr[1] = Frame;
+                    g_PpcContext.Gpr[2] = g_QdReturnToc;
+                    g_PpcContext.Lr = 0x4090A658u;
+                    g_PpcContext.Pc = 0x4090A658u;
                     continue;
                 }
                 Print(L"  NATIVE-TERMINAL RE-ENTRY: post-handoff control is "
@@ -10099,6 +11340,520 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
             (void)0;
         }
         g_LastPc = Current;
+        if (g_C9ResUpp != 0u && g_C9U1450ArgN < 8u &&
+            Current == 0x40913490u) {
+            UINT32 N = g_C9U1450ArgN++;
+            Print(L"C9U1450ARG[%u] r3=0x%08x r4=0x%08x r5=0x%08x "
+                  L"r6=0x%08x lr=0x%08x slot=0x%08x\n",
+                  N, g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[6] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu, CpuRead32(0x00001450u));
+        }
+        if (g_C9ResUpp != 0u && g_C9U1450RetN < 8u &&
+            Current == 0x0055CD94u) {
+            UINT32 N = g_C9U1450RetN++;
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            Print(L"C9U1450RET[%u] r3=0x%08x r26=0x%08x r27=0x%08x "
+                  L"r1=0x%08x [r1+8]=0x%08x lr=0x%08x\n",
+                  N, g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[26] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[27] & 0xFFFFFFFFu, R1,
+                  CpuRead32(R1 + 8u), g_PpcContext.Lr & 0xFFFFFFFFu);
+        }
+        if (g_C9ResArg2 != 0u && g_C9UppInstalled == 0u &&
+            Current == 0x409137A0u) {
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 StubDesc = NatMemBindImport (NAT_MEM_H_RES_GET_UPP,
+                                                  "GetResource");
+            UINT32 Proc = CpuRead32 (StubDesc);
+            UINT32 Upp = NatMemMakeRoutineDesc (Proc, 0x2F0u, 1u);
+            UINT32 Old = CpuRead32 (0x00000E7Cu);
+            CpuWrite32 (0x00000E7Cu, Upp);
+            g_C9UppInstalled = 1u;
+            Print(L"C9UPPIN pc=0x409137A0 r2=0x%08x slot=0x00000E7C "
+                  L"was=0x%08x upp=0x%08x\n",
+                  R2, Old, Upp);
+        }
+        if (g_C9ResArg2 != 0u && g_C9ResImp == 0u &&
+            Current == 0x4091ED1Cu) {
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 Desc = R2 - 0x574u;
+            g_C9ResImp = 1u;
+            Print(L"C9RESIMP pc=0x4091ED1C r2=0x%08x desc=0x%08x "
+                  L"target=0x%08x toc=0x%08x r3=0x%08x r4=0x%08x "
+                  L"r5=0x%08x r6=0x%08x slot=0x%08x upp=0x%08x\n",
+                  R2, Desc, CpuRead32(Desc), CpuRead32(Desc + 4u),
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[6] & 0xFFFFFFFFu, 0x00000E7Cu,
+                  CpuRead32(0x00000E7Cu));
+        }
+        if (g_C9ResImp != 0u && g_C9DispId == 0u &&
+            Current == 0x0055F51Cu) {
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 Desc = R2 - 0x154u;
+            g_C9DispId = 1u;
+            Print(L"C9DISPID pc=0x0055F51C r2=0x%08x desc=0x%08x "
+                  L"target=0x%08x toc=0x%08x r3=0x%08x r4=0x%08x "
+                  L"r5=0x%08x r6=0x%08x\n",
+                  R2, Desc, CpuRead32(Desc), CpuRead32(Desc + 4u),
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[6] & 0xFFFFFFFFu);
+        }
+        if (g_C9ResUpp != 0u && g_C9Syn2 == 0u &&
+            Current == 0x4091ED18u) {
+            UINT32 Desc = g_PpcContext.Gpr[12] & 0xFFFFFFFFu;
+            g_C9Syn2 = 1u;
+            Print(L"C9SYN2 pc=0x4091ED18 desc=0x%08x target=0x%08x "
+                  L"toc=0x%08x ctr=0x%08x r3=0x%08x r4=0x%08x "
+                  L"r5=0x%08x r6=0x%08x\n",
+                  Desc, CpuRead32(Desc), CpuRead32(Desc + 4u),
+                  g_PpcContext.Ctr & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                   g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                   g_PpcContext.Gpr[6] & 0xFFFFFFFFu);
+        }
+        if (g_C9EntryN != 0u && Current == 0x0055ED54u &&
+            g_C9Ed54N < 8u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 Desc = R2 - 0x230u;
+            Print(L"C9ED54[%u] pc=0x%x r1=0x%x r2=0x%x savedtoc=0x%x "
+                  L"desc=0x%x words=0x%x,0x%x lr=0x%x r3=0x%x r4=0x%x\n",
+                  (UINT64)g_C9Ed54N, Current, R1, R2, CpuRead32(R1 + 0x14u),
+                  Desc, CpuRead32(Desc), CpuRead32(Desc + 4u),
+                  g_PpcContext.Lr & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu);
+            g_C9Ed54N++;
+            if (g_C9Ed54FixN < 64u &&
+                (R2 < 0x100000u ||
+                 (R2 >= 0xA0000000u && R2 < 0xA0010000u &&
+                  CpuRead32(R1 + 0x14u) == R2)) &&
+                (g_PpcContext.Lr & 0xFFFFFFFFu) == 0x0055EB7Cu) {
+                g_PpcContext.Gpr[2] = 0x0079800Cu;
+                if (g_C9Ed54FixN == 0u) {
+                    Print(L"C9ED54FIX[0] pc=0x%x r1=0x%x oldr2=0x%x "
+                          L"newr2=0x%x lr=0x%x count=%u\n",
+                          Current, R1, R2, 0x0079800Cu,
+                          g_PpcContext.Lr & 0xFFFFFFFFu,
+                          (UINT64)g_C9Ed54FixN);
+                }
+                g_C9Ed54FixN++;
+            }
+        }
+        if (g_C9EntryN != 0u && Current == 0x0055D178u &&
+            g_C9D178FixN < 64u) {
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            if (R2 < 0x00700000u || R2 >= 0x00800000u) {
+                UINT32 Good = (g_C9GoodToc != 0u) ? g_C9GoodToc : 0x0079800Cu;
+                if (g_C9D178FixN == 0u) {
+                    Print(L"C9D178FIX[0] pc=0x%08x oldr2=0x%08x "
+                          L"newr2=0x%08x lr=0x%08x r1=0x%08x\n",
+                          Current, R2, Good,
+                          g_PpcContext.Lr & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[1] & 0xFFFFFFFFu);
+                }
+                g_C9D178FixN++;
+                g_PpcContext.Gpr[2] = Good;
+            }
+        }
+        if (g_C9EntryN != 0u && g_C9R12TrackN < 16u &&
+            (g_PpcContext.Gpr[12] & 0xFFFFFFFFu) == 0x00798328u) {
+            UINT32 N = g_C9R12TrackN;
+            Print(L"C9R12TRACK[%u] pc=0x%08x instr=0x%08x lr=0x%08x "
+                  L"r2=0x%08x r1=0x%08x ctr=0x%08x prevpc=0x%08x "
+                  L"previnstr=0x%08x\n",
+                  (UINT64)N, Current, Instr,
+                  g_PpcContext.Lr & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+                  g_PpcContext.Ctr & 0xFFFFFFFFu,
+                  g_LastPc, CpuRead32(g_LastPc & ~3u));
+            g_C9R12TrackN++;
+        }
+        if (g_C9CopyN < 32u && Current == 0x40BA7680u) {
+            Print(L"C9COPY[%u] r3=0x%08x r4=0x%08x r5=0x%08x "
+                  L"r6=0x%08x r7=0x%08x r8=0x%08x lr=0x%08x\n",
+                  g_C9CopyN,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[6] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[7] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[8] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9CopyN++;
+        }
+        if (g_C9EntryN != 0u && g_C9JtDerefN < 16u &&
+            Current == 0x0011EAE0u) {
+            UINT32 OldCtr = g_PpcContext.Ctr & 0xFFFFFFFFu;
+            if (OldCtr >= 0x00010000u && OldCtr < 0x01000000u) {
+                UINT32 Code = CpuRead32(OldCtr);
+                UINT32 Toc = CpuRead32(OldCtr + 4u);
+                if ((Code & 3u) == 0u &&
+                    Code >= 0x00010000u && Code < 0x01000000u &&
+                    Toc >= 0x00010000u && Toc < 0x01000000u) {
+                    if (g_C9JtDerefN == 0u) {
+                        Print(L"C9JTDEREF[0] pc=0x%08x oldctr=0x%08x "
+                              L"code=0x%08x toc=0x%08x oldr2=0x%08x lr=0x%08x\n",
+                              Current, OldCtr, Code, Toc,
+                              g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                              g_PpcContext.Lr & 0xFFFFFFFFu);
+                    }
+                    g_C9JtDerefN++;
+                    g_PpcContext.Ctr = Code;
+                    g_PpcContext.Gpr[2] = Toc;
+                }
+            }
+        }
+
+        if (g_C9EntryN != 0u && g_C9JtCtxN < 4u &&
+            Current == 0x0011E780u) {
+            Print(L"C9JTCALL[%u] pc=0x%08x instr=0x%08x ctr=0x%08x lr=0x%08x "
+                  L"r11=0x%08x r12=0x%08x r1=0x%08x "
+                  L"b-16=%08x %08x %08x %08x b+0=%08x %08x %08x %08x\n",
+                  (UINT64)g_C9JtCtxN, Current, Instr,
+                  g_PpcContext.Ctr & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[11] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[12] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+                  CpuRead32(Current - 16u), CpuRead32(Current - 12u),
+                  CpuRead32(Current - 8u), CpuRead32(Current - 4u),
+                  CpuRead32(Current), CpuRead32(Current + 4u),
+                  CpuRead32(Current + 8u), CpuRead32(Current + 12u));
+            g_C9JtCtxN++;
+        }
+        if (g_C9EntryN != 0u && g_C9ThunkFixN < 64u &&
+            Current >= 0x0055C000u && Current <= 0x0055F000u &&
+            (Instr & 0xFC000003u) == 0x48000001u) {
+            INT32 Delta = (INT32)((Instr & 0x03FFFFFCu) << 6) >> 6;
+            UINT32 Target = Current + (UINT32)Delta;
+            if (Target == 0x0055F0B4u || Target == 0x0055F0CCu ||
+                Target == 0x0055F504u || Target == 0x0055ED54u) {
+                UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+                if (R2 < 0x00700000u || R2 >= 0x00800000u) {
+                    UINT32 Good = (g_C9GoodToc != 0u)
+                        ? g_C9GoodToc : 0x0079800Cu;
+                    if (g_C9ThunkFixN == 0u) {
+                        Print(L"C9THUNKTOFIX[0] pc=0x%08x target=0x%08x "
+                              L"oldr2=0x%08x newr2=0x%08x lr=0x%08x\n",
+                              Current, Target, R2, Good,
+                              g_PpcContext.Lr & 0xFFFFFFFFu);
+                    }
+                    g_C9ThunkFixN++;
+                    g_PpcContext.Gpr[2] = Good;
+                }
+            }
+        }
+        if (g_C9EntryN != 0u && Current == 0x0001F784u &&
+            g_C9OuterCmpN < 16u) {
+            UINT32 R28 = g_PpcContext.Gpr[28] & 0xFFFFFFFFu;
+            Print(L"C9OUTERCMP[%u] pc=0x%x r25=0x%x r26=0x%x r27=0x%x "
+                  L"r28=0x%x r29=0x%x r30=0x%x r31=0x%x limit=0x%x "
+                  L"r3=0x%x r4=0x%x lr=0x%x\n",
+                  (UINT64)g_C9OuterCmpN, Current,
+                  g_PpcContext.Gpr[25] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[26] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[27] & 0xFFFFFFFFu, R28,
+                  g_PpcContext.Gpr[29] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[30] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[31] & 0xFFFFFFFFu, CpuRead32(R28 + 4u),
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9OuterCmpN++;
+        }
+        if (g_C9EntryN != 0u && g_C9ImpCallN < 8u &&
+            Current == 0x0001EB10u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            Print(L"C9IMPCALL[%u] pc=0x%08x r2=0x%08x saved_toc=0x%08x "
+                  L"r12=0x%08x lr=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x "
+                  L"r6=0x%08x r7=0x%08x\n",
+                  g_C9ImpCallN, Current, g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                  CpuRead32(R1 + 0x14u), g_PpcContext.Gpr[12] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[6] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[7] & 0xFFFFFFFFu);
+            g_C9ImpCallN++;
+        }
+        if (g_C9EntryN != 0u && Current == 0x00047BF8u) {
+            UINT32 Desc = g_PpcContext.Gpr[12] & 0xFFFFFFFFu;
+            UINT32 R30 = g_PpcContext.Gpr[30] & 0xFFFFFFFFu;
+            if (g_C9IterDumpN < 4u) {
+                Print(L"C9ITERDUMP[%u] pc=0x%x desc=0x%x code=0x%x toc=0x%x "
+                      L"lr=0x%x r1=0x%x r2=0x%x r3=0x%x r4=0x%x r5=0x%x "
+                      L"r6=0x%x r7=0x%x r8=0x%x r30=0x%x ctr=0x%x\n",
+                      (UINT64)g_C9IterDumpN, Current, Desc, CpuRead32(Desc),
+                      CpuRead32(Desc + 4u), g_PpcContext.Lr & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[6] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[7] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[8] & 0xFFFFFFFFu, R30,
+                      g_PpcContext.Ctr & 0xFFFFFFFFu);
+                for (UINTN Q = 0; Q < 16u; Q++) {
+                    Print(L"C9ITERDUMPW[%u] off=0x%x val=0x%x\n",
+                          (UINT64)g_C9IterDumpN, (UINTN)(Q * 4u),
+                          CpuRead32(R30 + (UINT32)Q * 4u));
+                }
+                g_C9IterDumpN++;
+            }
+            if (g_C9IterFixN < 64u &&
+                (g_PpcContext.Lr & 0xFFFFFFFFu) == 0x0001EC08u &&
+                (g_PpcContext.Gpr[3] & 0xFFFFFFFFu) == R30 + 0x10u) {
+                UINT32 Target = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
+                UINT32 Old = CpuRead32(Target);
+                UINT32 End = CpuRead32(R30 + 0x0Cu);
+                CpuWrite32(Target, End);
+                if (g_C9IterFixN < 4u) {
+                    Print(L"C9ITERFIX[%u] r30=0x%x target=0x%x old=0x%x "
+                          L"end=0x%x new=0x%x\n",
+                          (UINT64)g_C9IterFixN, R30, Target, Old, End,
+                          CpuRead32(Target));
+                }
+                g_C9IterFixN++;
+                if (g_C9IterFixN == 4u) {
+                    Print(L"C9ITERFIXN[0] repeated=%u last_r30=0x%x\n",
+                          (UINT64)g_C9IterFixN, R30);
+                }
+            }
+        }
+        if (g_C9EntryN != 0u && g_C9Cup68kN < 64u &&
+            CpuRead32(Current) == 0x4E800420u) {
+            UINT32 Desc = g_PpcContext.Gpr[12] & 0xFFFFFFFFu;
+            UINT32 Code = CpuRead32(Desc);
+            if (Code == 0u || Code == 0x48E70718u) {
+                if (Desc == 0x8182F5F4u && g_C9TvSlotN < 4u) {
+                    UINT32 LoadPc = Current - 0x14u;
+                    UINT32 LoadInstr = CpuRead32(LoadPc);
+                    INT16 Disp = (INT16)(LoadInstr & 0xFFFFu);
+                    UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                    UINT32 SavedToc = CpuRead32(R1 + 0x14u);
+                    UINT32 Slot = SavedToc + (UINT32)Disp;
+                    Print(L"C9TVSLOT[%u] pc=0x%x desc=0x%x loadpc=0x%x instr=0x%x r1=0x%x savedtoc=0x%x disp=%d slot=0x%x slotval=0x%x\n",
+                          (UINT64)g_C9TvSlotN, Current, Desc, LoadPc,
+                          LoadInstr, R1, SavedToc, (INTN)Disp, Slot,
+                          CpuRead32(Slot));
+                    g_C9TvSlotN++;
+                }
+                UINT32 Out = g_PpcContext.Gpr[30] & 0xFFFFFFFFu;
+                CpuWrite32(Out, 0u);
+                CpuWrite32(Out + 4u, 0u);
+                Print(L"C9HOSTSTUB[%u] pc=0x%08x desc=0x%08x code=0x%08x "
+                      L"out=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x "
+                      L"r6=0x%08x lr=0x%08x\n",
+                      g_C9Cup68kN, Current, Desc, Code, Out,
+                      g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[6] & 0xFFFFFFFFu,
+                      g_PpcContext.Lr & 0xFFFFFFFFu);
+                Print(L"C9CUP68K[%u] pc=0x%08x desc=0x%08x code=0x%08x "
+                      L"res=0 lr=0x%08x\n",
+                      g_C9Cup68kN, Current, Desc, Code,
+                      g_PpcContext.Lr & 0xFFFFFFFFu);
+                if (g_NatCfmMap != NULL && g_NatCfmMapN < 65536u &&
+                    g_C9HostNearN < 16u) {
+                    UINTN Mi;
+                    for (Mi = 0; Mi < g_NatCfmMapN && g_C9HostNearN < 16u; Mi++) {
+                        UINT32 Addr = g_NatCfmMap[Mi].addr;
+                        UINT32 Delta = (Addr >= Desc) ? Addr - Desc : Desc - Addr;
+                        if (Delta <= 0x10000u) {
+                            Print(L"C9NEARMAP[%u] desc=0x%08x addr=0x%08x "
+                                  L"delta=0x%08x name=%a\n",
+                                  g_C9HostNearN, Desc, Addr, Delta,
+                                  g_NatCfmMap[Mi].name ? g_NatCfmMap[Mi].name : "");
+                            g_C9HostNearN++;
+                        }
+                    }
+                }
+                g_C9Cup68kN++;
+                g_PpcContext.Gpr[3] = 0u;
+                g_PpcContext.Pc = g_PpcContext.Lr & 0xFFFFFFFFu;
+                Executed++;
+                continue;
+            }
+        }
+        if (g_C9EntryN != 0u && g_C9BctrN < 8u && Current == 0x00046F50u) {
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 D = g_PpcContext.Gpr[12] & 0xFFFFFFFFu;
+            Print(L"C9BCTR[%u] pc=0x%08x r2=0x%08x r12=0x%08x off=0x%08x "
+                  L"code=0x%08x toc=0x%08x lr=0x%08x r0=0x%08x "
+                  L"r5=0x%08x r6=0x%08x\n",
+                  g_C9BctrN, Current, R2, D, D - R2, CpuRead32(D),
+                  CpuRead32(D + 4u), g_PpcContext.Lr & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[0] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[6] & 0xFFFFFFFFu);
+            g_C9BctrN++;
+        }
+        if (g_C9ResUpp != 0u && g_C9Dlg2N < 8u && Current == 0x0055E570u) {
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 R30 = g_PpcContext.Gpr[30] & 0xFFFFFFFFu;
+            UINT32 P = CpuRead32 (R2 - 0x48u);
+            Print(L"C9DLG2[%u] pc=0x%08x r2=0x%08x p=0x%08x byte=%u "
+                  L"r30=0x%08x [r30]=0x%08x lr=0x%08x\n",
+                  g_C9Dlg2N, Current, R2, P, CpuRead32 (P) >> 24, R30,
+                  CpuRead32 (R30), g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9Dlg2N++;
+        }
+        if (g_C9ResUpp != 0u && g_C9Outer2N < 8u &&
+            (Current == 0x0055EAC0u || Current == 0x0055ECD4u)) {
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 R30 = g_PpcContext.Gpr[30] & 0xFFFFFFFFu;
+            Print(L"C9OUTER2[%u] pc=0x%08x r2=0x%08x r30=0x%08x "
+                  L"init=0x%08x dlg=0x%08x flag=0x%08x\n",
+                  g_C9Outer2N, Current, R2, R30, R2 + 0x38u,
+                  CpuRead32(R2 - 0x48u), CpuRead32(0x00797060u));
+            g_C9Outer2N++;
+        }
+        if (g_C9ResUpp != 0u && Current == 0x0055ECD4u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 SavedToc = CpuRead32(R1 + 0x14u);
+            UINT32 Dlg = CpuRead32 (0x00797060u);
+            if (g_C9DlgTocCtxN < 8u) {
+                Print(L"C9DLGTOCCTX[%u] pc=0x%x r1=0x%x r2=0x%x "
+                      L"savedtoc=0x%x lr=0x%x dlg=0x%x init=0x%x\n",
+                      (UINT64)g_C9DlgTocCtxN, Current, R1, R2, SavedToc,
+                      g_PpcContext.Lr & 0xFFFFFFFFu, Dlg,
+                      CpuRead32(R2 + 0x38u));
+                g_C9DlgTocCtxN++;
+            }
+            if (R2 >= 0xA0000000u && R2 <= 0xA1FFFFFFu &&
+                (g_PpcContext.Lr & 0xFFFFFFFFu) == 0x0055ECD4u) {
+                UINT32 OldLr = g_PpcContext.Lr & 0xFFFFFFFFu;
+                UINT32 OldR2 = R2;
+                R2 = 0x0079800Cu;
+                g_PpcContext.Gpr[2] = R2;
+                g_PpcContext.Lr = 0x0055EB6Cu;
+                CpuWrite32(R1 + 8u, 0x0055EB6Cu);
+                if (OldR2 >= 0xA1000000u && OldR2 <= 0xA1FFFFFFu &&
+                    g_C9DlgRet2N == 0u) {
+                    Print(L"C9DLGRET2[0] pc=0x%x r1=0x%x oldr2=0x%x "
+                          L"oldlr=0x%x newlr=0x%x toc=0x%x\n",
+                          Current, R1, OldR2, OldLr, 0x0055EB6Cu, R2);
+                } else if (g_C9DlgRetN == 0u) {
+                    Print(L"C9DLGRET[0] pc=0x%x r1=0x%x oldlr=0x%x "
+                          L"newlr=0x%x toc=0x%x\n",
+                          Current, R1, OldLr, 0x0055EB6Cu, R2);
+                }
+                if (OldR2 >= 0xA1000000u && OldR2 <= 0xA1FFFFFFu) {
+                    g_C9DlgRet2N++;
+                } else {
+                    g_C9DlgRetN++;
+                }
+            }
+            if (Dlg != 0u) {
+                g_PpcContext.Gpr[30] = R2 + 0x38u;
+                CpuWrite32 (R2 - 0x48u, Dlg);
+                CpuWrite32 (Dlg, (CpuRead32 (Dlg) & 0x00FFFFFFu) | 0x01000000u);
+                CpuWrite32 (R2 + 0x38u, 0x00010000u);
+                Print(L"C9DLGFIX r30=0x%08x dlg=0x%08x byte=%u\n",
+                      g_PpcContext.Gpr[30], Dlg, CpuRead32 (Dlg) >> 24);
+            }
+        }
+        if (g_C9EntryN < 8u && Current == 0x0055EAB0u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            Print(L"C9ENTRY[%u] pc=0x%08x lr=0x%08x ctr=0x%08x r1=0x%08x "
+                  L"oldlr=0x%08x +68=0x%08x r0=0x%08x resupp=%u\n",
+                  g_C9EntryN, Current, g_PpcContext.Lr & 0xFFFFFFFFu,
+                  g_PpcContext.Ctr & 0xFFFFFFFFu, R1, CpuRead32(R1 + 8u),
+                  CpuRead32(R1 + 0x68u),
+                  g_PpcContext.Gpr[0] & 0xFFFFFFFFu, g_C9ResUpp);
+            if (g_C9EntryN == 0u) {
+                Print(L"C9BR2[0] pc=0x%08x prevpc=0x%08x previnst=0x%08x "
+                      L"lr=0x%08x ctr=0x%08x\n",
+                      Current, g_C9PrevFetchPc, g_C9PrevFetchInstr,
+                      g_PpcContext.Lr & 0xFFFFFFFFu,
+                      g_PpcContext.Ctr & 0xFFFFFFFFu);
+            }
+            g_C9EntryN++;
+        }
+        if (g_C9ResUpp != 0u && g_C9EpiN < 8u && Current == 0x0055ECE8u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            Print(L"C9EPI[%u] pc=0x%08x r1=0x%08x [r1]=0x%08x "
+                  L"[r1+4]=0x%08x [r1+8]=0x%08x lr=0x%08x ctr=0x%08x "
+                  L"r0=0x%08x\n",
+                  g_C9EpiN, Current, R1, CpuRead32(R1), CpuRead32(R1 + 4u),
+                  CpuRead32(R1 + 8u), g_PpcContext.Lr & 0xFFFFFFFFu,
+                  g_PpcContext.Ctr & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[0] & 0xFFFFFFFFu);
+            g_C9EpiN++;
+        }
+        if (g_C9ResUpp != 0u && g_C9Epi2N < 8u && Current == 0x0055ECE8u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            Print(L"C9EPI2[%u] pc=0x%08x r1=0x%08x +60=0x%08x +64=0x%08x "
+                  L"+68=0x%08x +6c=0x%08x +70=0x%08x +74=0x%08x\n",
+                  g_C9Epi2N, Current, R1, CpuRead32(R1 + 0x60u),
+                  CpuRead32(R1 + 0x64u), CpuRead32(R1 + 0x68u),
+                  CpuRead32(R1 + 0x6Cu), CpuRead32(R1 + 0x70u),
+                  CpuRead32(R1 + 0x74u));
+            g_C9Epi2N++;
+        }
+        if (g_C9ResUpp != 0u && g_C9EpiFixN < 64u &&
+            Current == 0x0055ECE8u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            UINT32 Slot = R1 + 0x68u;
+            UINT32 SlotVal = CpuRead32(Slot);
+            if (SlotVal == 0u ||
+                (SlotVal >= 0xA0002000u && SlotVal <= 0xA0002FFFu)) {
+                CpuWrite32(Slot, 0x0055EB6Cu);
+                if (g_C9EpiFixN == 0u) {
+                    Print(L"C9EPIFIX[0] pc=0x%x r1=0x%x slot=0x%x "
+                          L"old=0x%x new=0x55EB6C\n",
+                          Current, R1, Slot, SlotVal);
+                }
+                g_C9EpiFixN++;
+            }
+        }
+        if (g_C9ResUpp != 0u && g_C9LhaN < 8u && Current == 0x0055ECD4u) {
+            UINT32 R30 = g_PpcContext.Gpr[30] & 0xFFFFFFFFu;
+            Print(L"C9LHA[%u] pc=0x%08x instr=0x%08x r30=0x%08x "
+                  L"half16=%u word=0x%08x\n",
+                  g_C9LhaN, Current, CpuRead32 (Current), R30,
+                  CpuRead16 (R30), CpuRead32 (R30));
+            g_C9LhaN++;
+        }
+        if (g_C9ResUpp != 0u && g_C9OuterN < 8u &&
+            (Current == 0x0055ECD4u || Current == 0x0055ECE4u)) {
+            UINT32 R30 = g_PpcContext.Gpr[30] & 0xFFFFFFFFu;
+            Print(L"C9OUTER[%u] pc=0x%08x r30=0x%08x half=%u "
+                  L"r0=0x%08x r3=0x%08x lr=0x%08x\n",
+                  g_C9OuterN, Current, R30,
+                  (UINT32)(CpuRead32(R30) & 0xFFFFu),
+                  g_PpcContext.Gpr[0] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9OuterN++;
+        }
+        if (g_C9ResUpp != 0u && g_C9Outer3N < 16u &&
+            (Current == 0x0055ECD8u || Current == 0x0055ECE0u ||
+             Current == 0x0055ECE4u)) {
+            UINT32 R30 = g_PpcContext.Gpr[30] & 0xFFFFFFFFu;
+            Print(L"C9OUTER3[%u] pc=0x%08x r30=0x%08x half=%u "
+                  L"cr=0x%08x r0=0x%08x r3=0x%08x lr=0x%08x\n",
+                  g_C9Outer3N, Current, R30,
+                  (UINT32)(CpuRead32(R30) & 0xFFFFu),
+                  g_PpcContext.Cr, g_PpcContext.Gpr[0] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9Outer3N++;
+        }
         UINT32 Next = 0;
         EFI_STATUS Status = EFI_SUCCESS;
         if (Current >= 0x00600000 && Current < 0x00A00000) { extern UINT32 g_LastCupSavedLr; if (g_LastCupSavedLr >= 0x40800000 && g_LastCupSavedLr < 0x50C00000) { g_PpcContext.Pc = g_LastCupSavedLr; g_PpcContext.Lr = g_LastCupSavedLr; Current = g_LastCupSavedLr; } else { UINT32 T = (g_PpcContext.Lr >= 0x40800000 && g_PpcContext.Lr < 0x50C00000) ? g_PpcContext.Lr : (Current + 16); g_PpcContext.Pc = T; Current = T; g_PpcContext.Lr = g_LastCupSavedLr; } }
@@ -10124,16 +11879,599 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
             g_PpcContext.Gpr[3] = 0x00001000u;
             Instr = 0x4E800020u;
         }
-        if (g_C6Progress != 0u && g_C6NullFix < 256u &&
-            Instr == 0x4E800420u) {
-            UINT32 Ctr = g_PpcContext.Ctr & 0xFFFFFFFFu;
+        if (g_C9ResUpp != 0u && g_C9DlgSlotN < 8u && Current == 0x0055F0E4u) {
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 Slot = R2 - 0x134u;
+            UINT32 Old = CpuRead32 (Slot);
+            Print(L"C9DLGSLOT[%u] pc=0x%08x r2=0x%08x slot=0x%08x val=0x%08x "
+                  L"lr=0x%08x\n",
+                  g_C9DlgSlotN, Current, R2, Slot, Old,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            if (g_C9DlgSlotN == 0u) {
+                UINT32 Desc = NatMemBindImport (NAT_MEM_H_GETNEWDLG,
+                                                "GetNewDialog");
+                CpuWrite32 (Slot, Desc);
+                {
+                    UINT32 Idx = (Desc - NAT_MEM_STUB_BASE) / 8u;
+                    Print(L"C9NEWDLGSLOT slot=0x%08x was=0x%08x desc=0x%08x "
+                          L"code=0x%08x toc=0x%08x handler=%u\n",
+                          Slot, Old, Desc, CpuRead32 (Desc),
+                          CpuRead32 (Desc + 4u),
+                          Idx < NAT_MEM_MAXSTUB ? NatMemStubHandler[Idx] : 0xFFFFFFFFu);
+                }
+            }
+            g_C9DlgSlotN++;
+        }
+        if (g_C9ResUpp != 0u && g_C9EvN < 16u &&
+            (Current == 0x0055CD90u || Current == 0x0055CDD4u)) {
+            UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+            UINT32 R25 = g_PpcContext.Gpr[25] & 0xFFFFFFFFu;
+            UINT32 R30 = g_PpcContext.Gpr[30] & 0xFFFFFFFFu;
+            g_C9EvN++;
+            Print(L"C9EVLOOP[%u] pc=0x%08x r2=0x%08x g1a4=0x%08x "
+                  L"g1b8=0x%08x r25=0x%08x [r25]=0x%08x r30=0x%08x "
+                  L"[r30]=0x%08x r26=0x%08x r31=0x%08x r3=0x%08x\n",
+                  g_C9EvN - 1u, Current, R2, CpuRead32(R2 + 0x1A4u),
+                  CpuRead32(R2 + 0x1B8u), R25, CpuRead32(R25), R30,
+                  CpuRead32(R30), g_PpcContext.Gpr[26] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[31] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu);
+        }
+        if (g_C9ResUpp != 0u && g_C9GlueN < 16u &&
+            (Current == 0x002BB25Cu || Current == 0x0055F788u)) {
             UINT32 Desc = g_PpcContext.Gpr[12] & 0xFFFFFFFFu;
-            if (Ctr == 0u ||
+            g_C9GlueN++;
+            Print(L"C9GLUEUPP[%u] pc=0x%08x r2=0x%08x desc=0x%08x "
+                  L"target=0x%08x toc=0x%08x r3=0x%08x r4=0x%08x "
+                  L"r5=0x%08x lr=0x%08x\n",
+                  g_C9GlueN - 1u, Current,
+                  g_PpcContext.Gpr[2] & 0xFFFFFFFFu, Desc,
+                  CpuRead32(Desc), CpuRead32(Desc + 4u),
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+        }
+        if (g_C6Progress != 0u && g_C9LoopLateN == 0u &&
+            Executed >= 48000000u && Current == 0x00110F64u) {
+            UINT32 R29 = g_PpcContext.Gpr[29] & 0xFFFFFFFFu;
+            Print(L"C9LOOPLATE[0] pc=0x%x r24=0x%x r27=0x%x r29=0x%x "
+                  L"n=0x%x ptr=0x%x lr=0x%x\n",
+                  Current, g_PpcContext.Gpr[24] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[27] & 0xFFFFFFFFu, R29,
+                  CpuRead32(R29), CpuRead32(R29 + 4u),
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9LoopLateN++;
+        }
+        if (g_C6Progress != 0u && g_C9LowFirstN == 0u &&
+            Executed >= 12000000u && Current >= 0x00100000u &&
+            Current < 0x00200000u) {
+            Print(L"C9LOWFIRST[0] pc=0x%x r1=0x%x r2=0x%x r3=0x%x "
+                  L"r4=0x%x r5=0x%x lr=0x%x\n",
+                  Current, g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9LowFirstN++;
+        }
+        if (g_C6Progress != 0u && g_C9LowBlrN == 0u &&
+            Instr == 0x4E800020u &&
+            (g_PpcContext.Lr & 0xFFFFFFFFu) == 0x00110000u) {
+            UINT32 R3 = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
+            UINT32 R4 = g_PpcContext.Gpr[4] & 0xFFFFFFFFu;
+            UINT32 R5 = g_PpcContext.Gpr[5] & 0xFFFFFFFFu;
+            Print(L"C9LOWBLR[0] pc=0x%x r1=0x%x r2=0x%x r3=0x%x "
+                  L"r4=0x%x r5=0x%x lr=0x%x "
+                  L"m3=0x%x,%x,%x,%x m4=0x%x,%x m5=0x%x,%x "
+                  L"ins=0x%x,%x,%x,%x,%x,%x,%x,%x\n",
+                  Current, g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[2] & 0xFFFFFFFFu, R3, R4, R5,
+                  g_PpcContext.Lr & 0xFFFFFFFFu,
+                  CpuRead32(R3), CpuRead32(R3 + 4u), CpuRead32(R3 + 8u),
+                  CpuRead32(R3 + 12u), CpuRead32(R4), CpuRead32(R4 + 4u),
+                  CpuRead32(R5), CpuRead32(R5 + 4u),
+                  CpuRead32(Current + 0xFFFFFFE0u),
+                  CpuRead32(Current + 0xFFFFFFE4u),
+                  CpuRead32(Current + 0xFFFFFFE8u),
+                  CpuRead32(Current + 0xFFFFFFECu),
+                  CpuRead32(Current + 0xFFFFFFF0u),
+                  CpuRead32(Current + 0xFFFFFFF4u),
+                  CpuRead32(Current + 0xFFFFFFF8u),
+                  CpuRead32(Current + 0xFFFFFFFCu));
+            g_C9LowBlrN++;
+        }
+        if (g_C6Progress != 0u && g_C9PadLoopN == 0u &&
+            Executed >= 12000000u && Current == 0x00110FECu) {
+            Print(L"C9PADLOOP[0] pc=0x%x r16=0x%x r18=0x%x r19=0x%x "
+                  L"r24=0x%x r27=0x%x r29=0x%x lr=0x%x\n",
+                  Current, g_PpcContext.Gpr[16] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[18] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[19] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[24] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[27] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[29] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9PadLoopN++;
+        }
+        if (g_C6Progress != 0u && g_C9PadFixN == 0u &&
+            Executed >= 12000000u && Current == 0x00110FECu) {
+            UINT32 Old18 = g_PpcContext.Gpr[18] & 0xFFFFFFFFu;
+            if (Old18 > 0x100u) {
+                g_PpcContext.Gpr[18] = 0x100u;
+                Print(L"C9PADFIX[0] pc=0x%x old=0x%x new=0x%x "
+                      L"lr=0x%x r1=0x%x\n",
+                      Current, Old18, 0x100u,
+                      g_PpcContext.Lr & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[1] & 0xFFFFFFFFu);
+                g_C9PadFixN++;
+            }
+        }
+        if (g_C6Progress != 0u && g_C9UppSeedN == 0u &&
+            Executed >= 12000000u && Current == 0x0055F504u &&
+            (g_PpcContext.Gpr[2] & 0xFFFFFFFFu) == 0u &&
+            CpuRead32(0x4BF6D95Cu) == 0u) {
+            CpuWrite32(0x4BF6D95Cu, 0x80BF0808u);
+            CpuWrite32(0x4BF6D960u, 0x4BF6D95Cu);
+            Print(L"C9UPPSEED[0] pc=0x%x desc=0x4BF6D95C "
+                  L"w0=0x%x w4=0x%x lr=0x%x\n",
+                  Current, CpuRead32(0x4BF6D95Cu),
+                  CpuRead32(0x4BF6D960u),
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9UppSeedN++;
+        }
+        if (g_C6Progress != 0u && g_C9UppCtxN == 0u &&
+            Executed >= 12000000u && Current == 0x0055F504u &&
+            (g_PpcContext.Gpr[2] & 0xFFFFFFFFu) == 0u) {
+            UINT32 ZeroDesc = CpuRead32(0xFFFFFE04u);
+            UINT32 SysDesc = CpuRead32(0x715DBE0u);
+            UINT32 RomDesc = CpuRead32(0x8182FE04u);
+            Print(L"C9UPPCTX[0] pc=0x%x r2=0 r12=0x%x "
+                  L"zero=0x%x w0=0x%x w4=0x%x "
+                  L"sys=0x%x w0=0x%x w4=0x%x "
+                  L"rom=0x%x w0=0x%x w4=0x%x lr=0x%x\n",
+                  Current, g_PpcContext.Gpr[12] & 0xFFFFFFFFu,
+                  ZeroDesc, CpuRead32(ZeroDesc), CpuRead32(ZeroDesc + 4u),
+                  SysDesc, CpuRead32(SysDesc), CpuRead32(SysDesc + 4u),
+                  RomDesc, CpuRead32(RomDesc), CpuRead32(RomDesc + 4u),
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9UppCtxN++;
+        }
+        if (g_C6Progress != 0u && g_C9UppTocN == 0u &&
+            Executed >= 12000000u && Current == 0x0055F504u &&
+            (g_PpcContext.Gpr[2] & 0xFFFFFFFFu) == 0u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            UINT32 SavedToc = CpuRead32(R1 + 0x14u);
+            UINT32 Desc = CpuRead32(SavedToc + 0xFFFFFE04u);
+            Print(L"C9UPPTOC[0] pc=0x%x r1=0x%x savedtoc=0x%x "
+                  L"desc=0x%x w0=0x%x w4=0x%x lr=0x%x\n",
+                  Current, R1, SavedToc, Desc, CpuRead32(Desc),
+                  CpuRead32(Desc + 4u), g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9UppTocN++;
+        }
+        if (g_C6Progress != 0u && g_C9DescScanN == 0u &&
+            Executed >= 12000000u && Current == 0x0055F504u &&
+            (g_PpcContext.Gpr[2] & 0xFFFFFFFFu) == 0u) {
+            Print(L"C9DESCSCAN[0] low=0x%x neg=0x%x "
+                  L"d=0x%x,%x,%x,%x,%x,%x,%x,%x "
+                  L"%x,%x,%x,%x,%x,%x,%x,%x\n",
+                  CpuRead32(0x0000FE04u), CpuRead32(0xFFFFFE04u),
+                  CpuRead32(0x4BF6D940u), CpuRead32(0x4BF6D944u),
+                  CpuRead32(0x4BF6D948u), CpuRead32(0x4BF6D94Cu),
+                  CpuRead32(0x4BF6D950u), CpuRead32(0x4BF6D954u),
+                  CpuRead32(0x4BF6D958u), CpuRead32(0x4BF6D95Cu),
+                  CpuRead32(0x4BF6D960u), CpuRead32(0x4BF6D964u),
+                  CpuRead32(0x4BF6D968u), CpuRead32(0x4BF6D96Cu),
+                  CpuRead32(0x4BF6D970u), CpuRead32(0x4BF6D974u),
+                  CpuRead32(0x4BF6D978u), CpuRead32(0x4BF6D97Cu));
+            g_C9DescScanN++;
+        }
+        if (g_C6Progress != 0u && g_C9FmtWidthFixN == 0u &&
+            Executed >= 12000000u && Current == 0x00110F2Cu) {
+            UINT32 Old19 = g_PpcContext.Gpr[19] & 0xFFFFFFFFu;
+            if (Old19 > 0x100u) {
+                g_PpcContext.Gpr[19] = 0x100u;
+                Print(L"C9FMTWIDTH[0] pc=0x%x old=0x%x new=0x%x "
+                      L"lr=0x%x r1=0x%x\n",
+                      Current, Old19, 0x100u,
+                      g_PpcContext.Lr & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[1] & 0xFFFFFFFFu);
+                g_C9FmtWidthFixN++;
+            }
+        }
+        if (g_C6Progress != 0u && g_C9FmtEntryN == 0u &&
+            Executed >= 12000000u && Current >= 0x0010F000u &&
+            Current <= 0x00111000u) {
+            UINT32 R3 = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
+            UINT32 R4 = g_PpcContext.Gpr[4] & 0xFFFFFFFFu;
+            Print(L"C9FMTENTRY[0] pc=0x%x r1=0x%x r2=0x%x r3=0x%x "
+                  L"r4=0x%x r5=0x%x lr=0x%x "
+                  L"m3=0x%x,%x,%x,%x m4=0x%x,%x,%x,%x\n",
+                  Current, g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[2] & 0xFFFFFFFFu, R3, R4,
+                  g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu,
+                  CpuRead32(R3), CpuRead32(R3 + 4u), CpuRead32(R3 + 8u),
+                  CpuRead32(R3 + 12u), CpuRead32(R4), CpuRead32(R4 + 4u),
+                  CpuRead32(R4 + 8u), CpuRead32(R4 + 12u));
+            {
+                CHAR8 Fmt[49];
+                UINTN Fi;
+                for (Fi = 0; Fi < 48u; Fi++) {
+                    Fmt[Fi] = (CHAR8)PpcMmuReadByte(R4 + Fi);
+                }
+                Fmt[48] = 0;
+                Print(L"C9FMTSTR[0] %a\n", Fmt);
+            }
+            g_C9FmtEntryN++;
+        }
+        if (g_C6Progress != 0u && g_C9FmtArgN < 8u &&
+            Executed >= 12000000u && Current == 0x00110F64u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            UINT32 Args = CpuRead32(R1 + 0x194u);
+            UINT32 Out = CpuRead32(R1 + 0x1B4u);
+            UINT32 Fmt = CpuRead32(R1 + 0x1B8u);
+            Print(L"C9FMTARG[%u] pc=0x%x r1=0x%x fmt=0x%x args=0x%x "
+                  L"out=0x%x savedlr=0x%x live21=0x%x live30=0x%x "
+                  L"live31=0x%x st=0x%x,%x,%x,%x,%x,%x,%x,%x "
+                  L"f=0x%x,%x,%x,%x,%x,%x "
+                  L"a=0x%x,%x,%x,%x,%x,%x\n",
+                  (UINT64)g_C9FmtArgN, Current, R1, Fmt, Args, Out,
+                  CpuRead32(R1 + 0x1D8u),
+                  g_PpcContext.Gpr[21] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[30] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[31] & 0xFFFFFFFFu,
+                  CpuRead32(R1 + 0x180u), CpuRead32(R1 + 0x188u),
+                  CpuRead32(R1 + 0x190u), CpuRead32(R1 + 0x198u),
+                  CpuRead32(R1 + 0x1A0u), CpuRead32(R1 + 0x1A8u),
+                  CpuRead32(R1 + 0x1B0u), CpuRead32(R1 + 0x1B8u),
+                  CpuRead32(Fmt), CpuRead32(Fmt + 4u), CpuRead32(Fmt + 8u),
+                  CpuRead32(Fmt + 12u), CpuRead32(Fmt + 16u),
+                  CpuRead32(Fmt + 20u), CpuRead32(Args),
+                  CpuRead32(Args + 4u), CpuRead32(Args + 8u),
+                  CpuRead32(Args + 12u), CpuRead32(Args + 16u),
+                  CpuRead32(Args + 20u));
+            g_C9FmtArgN++;
+        }
+        if (g_C6Progress != 0u && g_C9LoopRegsN < 8u &&
+            Executed >= 12000000u && Current == 0x00110F64u) {
+            UINT32 R29 = g_PpcContext.Gpr[29] & 0xFFFFFFFFu;
+            Print(L"C9LOOPREGS[%u] pc=0x%x r16=0x%x r18=0x%x r19=0x%x "
+                  L"r24=0x%x r27=0x%x r29=0x%x n=0x%x ptr=0x%x lr=0x%x\n",
+                  (UINT64)g_C9LoopRegsN, Current,
+                  g_PpcContext.Gpr[16] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[18] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[19] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[24] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[27] & 0xFFFFFFFFu, R29,
+                  CpuRead32(R29), CpuRead32(R29 + 4u),
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9LoopRegsN++;
+        }
+        if (g_C6Progress != 0u && g_C9LowExitN == 0u &&
+            Current == 0x00111040u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            Print(L"C9LOWEXIT[0] pc=0x%x r1=0x%x r2=0x%x r3=0x%x "
+                  L"r27=0x%x lr=0x%x\n",
+                  Current, R1, g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[27] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
+            g_C9LowExitN++;
+        }
+        if (g_C6Progress != 0u && g_C9LowCodeToc != 0u &&
+            Current == 0x0011E76Cu &&
+            (g_PpcContext.Gpr[2] & 0xFFFFFFFFu) == 0u) {
+            g_PpcContext.Gpr[2] = g_C9LowCodeToc;
+            if (g_C9LowTocFixN == 0u) {
+                Print(L"C9LOWTOCFIX[0] pc=0x%x toc=0x%x desc=0x%x\n",
+                      Current, g_C9LowCodeToc, g_C9LowCodeToc + 0x8FCu);
+            }
+            g_C9LowTocFixN++;
+        }
+        if (g_C6Progress != 0u && g_C9PrintfN < 8u &&
+            (Current == 0x0011E6D8u || Current == 0x0011E6F0u)) {
+            UINT32 Desc = g_PpcContext.Gpr[12] & 0xFFFFFFFFu;
+            UINT32 Fmt = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
+            UINT32 Args = g_PpcContext.Gpr[4] & 0xFFFFFFFFu;
+            Print(L"C9PRINTF[%u] pc=0x%x desc=0x%x w0=0x%x w4=0x%x "
+                  L"ctr=0x%x fmt=0x%x args=0x%x out=0x%x lr=0x%x "
+                  L"f=0x%x,%x,%x,%x,%x,%x "
+                  L"a=0x%x,%x,%x,%x,%x,%x\n",
+                  (UINT64)g_C9PrintfN, Current, Desc, CpuRead32(Desc),
+                  CpuRead32(Desc + 4u), g_PpcContext.Ctr & 0xFFFFFFFFu,
+                  Fmt, Args, g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu,
+                  CpuRead32(Fmt), CpuRead32(Fmt + 4u), CpuRead32(Fmt + 8u),
+                  CpuRead32(Fmt + 12u), CpuRead32(Fmt + 16u),
+                  CpuRead32(Fmt + 20u), CpuRead32(Args),
+                  CpuRead32(Args + 4u), CpuRead32(Args + 8u),
+                  CpuRead32(Args + 12u), CpuRead32(Args + 16u),
+                  CpuRead32(Args + 20u));
+            g_C9PrintfN++;
+        }
+        if (g_C6Progress != 0u && g_C9WaitProbeN < 16u &&
+            Current == 0x0055D178u) {
+            UINT32 R29 = g_PpcContext.Gpr[29] & 0xFFFFFFFFu;
+            UINT32 Desc = g_PpcContext.Gpr[12] & 0xFFFFFFFFu;
+            Print(L"C9WAIT[%u] pc=0x%x r1=0x%x r3=0x%x r23=0x%x r29=0x%x "
+                  L"r30=0x%x r31=0x%x lr=0x%x desc=0x%x w0=0x%x w4=0x%x "
+                  L"[r29]=0x%x [r29+4]=0x%x\n",
+                  (UINT64)g_C9WaitProbeN, Current,
+                  g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[23] & 0xFFFFFFFFu, R29,
+                  g_PpcContext.Gpr[30] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[31] & 0xFFFFFFFFu,
+                  g_PpcContext.Lr & 0xFFFFFFFFu, Desc, CpuRead32(Desc),
+                  CpuRead32(Desc + 4u), CpuRead32(R29), CpuRead32(R29 + 4u));
+            g_C9WaitProbeN++;
+        }
+        if (g_C6Progress != 0u && Instr == 0x4E800420u) {
+                UINT32 Ctr = g_PpcContext.Ctr & 0xFFFFFFFFu;
+                UINT32 Desc = g_PpcContext.Gpr[12] & 0xFFFFFFFFu;
+                BOOLEAN SkipHighCtrFix = FALSE;
+                if (Ctr == 0x80BF0808u &&
+                    (g_PpcContext.Lr & 0xFFFFFFFFu) >= 0x0055C000u &&
+                    (g_PpcContext.Lr & 0xFFFFFFFFu) <= 0x0055EFFFu) {
+                    UINT32 Lr = g_PpcContext.Lr & 0xFFFFFFFFu;
+                    SkipHighCtrFix = TRUE;
+                    g_PpcContext.Ctr = Lr;
+                    if (g_C9NopRetN == 0u) {
+                        Print(L"C9NOPRET[0] pc=0x%x desc=0x%x ctr=0x%x lr=0x%x\n",
+                              Current, Desc, Ctr, Lr);
+                    }
+                    g_C9NopRetN++;
+                }
+                if (g_C9LowEntryN == 0u && Ctr == 0x00110000u) {
+                    Print(L"C9LOWENTRY[0] pc=0x%x desc=0x%x w0=0x%x "
+                          L"w4=0x%x r1=0x%x r2=0x%x r3=0x%x r4=0x%x "
+                          L"r5=0x%x lr=0x%x\n",
+                          Current, Desc, CpuRead32(Desc),
+                          CpuRead32(Desc + 4u),
+                          g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                          g_PpcContext.Lr & 0xFFFFFFFFu);
+                    g_C9LowEntryN++;
+                }
+                if (g_C9LowUppN < 16u && Executed >= 12000000u &&
+                    (Current == 0x0011E768u || Current == 0x0011E7C8u ||
+                     Current == 0x0011E7E0u || Current == 0x0011ED08u ||
+                     Current == 0x0011EF00u)) {
+                    Print(L"C9LOWUPP[%u] pc=0x%x r2=0x%x desc=0x%x "
+                          L"w0=0x%x w4=0x%x r3=0x%x r4=0x%x "
+                          L"lr=0x%x ctr=0x%x\n",
+                          (UINT64)g_C9LowUppN, Current,
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu, Desc,
+                          CpuRead32(Desc), CpuRead32(Desc + 4u),
+                          g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                          g_PpcContext.Lr & 0xFFFFFFFFu, Ctr);
+                    g_C9LowUppN++;
+                }
+                if (g_C9EntryN != 0u && g_C9Ed68CtxN < 8u &&
+                    Current == 0x0055ED68u &&
+                    (g_PpcContext.Lr & 0xFFFFFFFFu) == 0x0055EB7Cu &&
+                    Ctr == 0u) {
+                    UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                    Print(L"C9ED68CTX[%u] pc=0x%x r1=0x%x r2=0x%x "
+                          L"desc=0x%x w0=0x%x w4=0x%x savedtoc=0x%x "
+                          L"lr=0x%x ctr=0x%x\n",
+                          (UINT64)g_C9Ed68CtxN, Current, R1,
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu, Desc,
+                          CpuRead32(Desc), CpuRead32(Desc + 4u),
+                          CpuRead32(R1 + 0x14u),
+                          g_PpcContext.Lr & 0xFFFFFFFFu, Ctr);
+                    g_C9Ed68CtxN++;
+                }
+                if (g_C9EntryN != 0u && g_C9PostCapN < 16u && Ctr == 0u &&
+                    (Current == 0x0055F770u || Current == 0x0055F788u ||
+                     Current == 0x0055F7A0u || Current == 0x0055F488u ||
+                     Current == 0x0055F260u)) {
+                    UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                    Print(L"C9POSTCAP[%u] pc=0x%x r1=0x%x r2=0x%x "
+                          L"desc=0x%x w0=0x%x w4=0x%x savedtoc=0x%x "
+                          L"lr=0x%x ctr=0x%x\n",
+                          (UINT64)g_C9PostCapN, Current, R1,
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu, Desc,
+                          CpuRead32(Desc), CpuRead32(Desc + 4u),
+                          CpuRead32(R1 + 0x14u),
+                          g_PpcContext.Lr & 0xFFFFFFFFu, Ctr);
+                    g_C9PostCapN++;
+                }
+                if (g_C9EntryN != 0u && g_C9RtsDescN < 8u &&
+                    Desc >= 0x80BD0000u && Desc < 0x80C00000u) {
+                    UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                    Print(L"C9RTSDESC[%u] pc=0x%x r1=0x%x r2=0x%x "
+                          L"desc=0x%x w0=0x%x w4=0x%x savedtoc=0x%x "
+                          L"lr=0x%x ctr=0x%x\n",
+                          (UINT64)g_C9RtsDescN, Current, R1,
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu, Desc,
+                          CpuRead32(Desc), CpuRead32(Desc + 4u),
+                          CpuRead32(R1 + 0x14u),
+                          g_PpcContext.Lr & 0xFFFFFFFFu, Ctr);
+                    g_C9RtsDescN++;
+                }
+                if (g_C9EntryN != 0u && g_C9LowBctrN < 8u &&
+                    Executed >= 9000000u && Current == 0x0011E780u) {
+                    UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                    Print(L"C9LOWBCTR[%u] pc=0x%x r1=0x%x r2=0x%x "
+                          L"r12=0x%x desc=0x%x w0=0x%x w4=0x%x "
+                          L"savedtoc=0x%x slot8=0x%x lr=0x%x ctr=0x%x\n",
+                          (UINT64)g_C9LowBctrN, Current, R1,
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[12] & 0xFFFFFFFFu, Desc,
+                          CpuRead32(Desc), CpuRead32(Desc + 4u),
+                          CpuRead32(R1 + 0x14u), CpuRead32(R1 + 8u),
+                          g_PpcContext.Lr & 0xFFFFFFFFu, Ctr);
+                    g_C9LowBctrN++;
+                }
+                if (g_C9EntryN != 0u && Desc >= 0x80BD0000u &&
+                    Desc < 0x80C00000u &&
+                    (g_PpcContext.Lr & 0xFFFFFFFFu) >= 0x0055C000u &&
+                    (g_PpcContext.Lr & 0xFFFFFFFFu) <= 0x0055EFFFu) {
+                    SkipHighCtrFix = TRUE;
+                    g_PpcContext.Gpr[2] = 0x0079800Cu;
+                    g_PpcContext.Ctr = g_PpcContext.Lr & 0xFFFFFFFFu;
+                    if (g_C9RtsDescFixN == 0u) {
+                        Print(L"C9RTSDESCFIX[0] pc=0x%x desc=0x%x "
+                              L"lr=0x%x toc=0x79800C\n",
+                              Current, Desc, (UINTN)g_PpcContext.Lr);
+                    }
+                    g_C9RtsDescFixN++;
+                }
+                if (g_C9EntryN != 0u && g_C9F518CtxN < 8u &&
+                    Current == 0x0055F518u && Ctr == 0u) {
+                    UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                    Print(L"C9F518CTX[%u] pc=0x%x r1=0x%x r2=0x%x "
+                          L"desc=0x%x w0=0x%x w4=0x%x savedtoc=0x%x "
+                          L"lr=0x%x slot8=0x%x\n",
+                          (UINT64)g_C9F518CtxN, Current, R1,
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu, Desc,
+                          CpuRead32(Desc), CpuRead32(Desc + 4u),
+                          CpuRead32(R1 + 0x14u),
+                          g_PpcContext.Lr & 0xFFFFFFFFu,
+                          CpuRead32(R1 + 8u));
+                    g_C9F518CtxN++;
+                }
+                if (g_C9EntryN != 0u && Current == 0x0055F518u &&
+                    Ctr == 0u && CpuRead32(Desc) == 0u &&
+                    CpuRead32(Desc + 4u) == 0u &&
+                    (g_PpcContext.Lr & 0xFFFFFFFFu) >= 0x0055C000u &&
+                    (g_PpcContext.Lr & 0xFFFFFFFFu) <= 0x0055EFFFu) {
+                    SkipHighCtrFix = TRUE;
+                    g_PpcContext.Ctr = g_PpcContext.Lr & 0xFFFFFFFFu;
+                    if (g_C9F518FixN == 0u) {
+                        Print(L"C9F518FIX[0] pc=0x%x desc=0x%x lr=0x%x\n",
+                              Current, Desc,
+                              (UINTN)g_PpcContext.Lr);
+                    }
+                    g_C9F518FixN++;
+                }
+                if (g_C9EntryN != 0u && Current == 0x0055ED68u &&
+                    Desc == 0u && Ctr == 0u &&
+                    (g_PpcContext.Lr & 0xFFFFFFFFu) == 0u) {
+                    SkipHighCtrFix = TRUE;
+                    g_PpcContext.Gpr[2] = 0x0079800Cu;
+                    g_PpcContext.Lr = 0x0055EB7Cu;
+                    g_PpcContext.Ctr = 0x0055EB7Cu;
+                    if (g_C9Ed68ZFixN == 0u) {
+                        Print(L"C9ED68ZFIX[0] pc=0x%x r1=0x%x "
+                              L"lr=0x55EB7C toc=0x79800C\n",
+                              Current,
+                              g_PpcContext.Gpr[1] & 0xFFFFFFFFu);
+                    }
+                    g_C9Ed68ZFixN++;
+                }
+                if (g_C9EntryN != 0u && Desc == 0u &&
+                    (g_PpcContext.Lr & 0xFFFFFFFFu) >= 0x0055C000u &&
+                    (g_PpcContext.Lr & 0xFFFFFFFFu) <= 0x0055EFFFu) {
+                    UINT32 Lr = g_PpcContext.Lr & 0xFFFFFFFFu;
+                    SkipHighCtrFix = TRUE;
+                    g_PpcContext.Ctr = Lr;
+                    if (g_C9FeAllRetN < 16u) {
+                        Print(L"C9FEALLRET[%u] pc=0x%x lr=0x%x r1=0x%x\n",
+                              (UINT64)g_C9FeAllRetN, Current, Lr,
+                              g_PpcContext.Gpr[1] & 0xFFFFFFFFu);
+                        g_C9FeAllRetN++;
+                    }
+                }
+                if (g_C9EntryN != 0u && !SkipHighCtrFix &&
+                    g_C9FeCtxN < 16u && Desc == 0u &&
+                    Ctr == 0xFE000000u) {
+                    Print(L"C9FECTX[%u] pc=0x%x lr=0x%x r1=0x%x r2=0x%x "
+                          L"savedtoc=0x%x ctr=0x%x\n",
+                          (UINT64)g_C9FeCtxN, Current,
+                          g_PpcContext.Lr & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                          CpuRead32((g_PpcContext.Gpr[1] & 0xFFFFFFFFu) +
+                                    0x14u), Ctr);
+                    g_C9FeCtxN++;
+                }
+                if (g_C9EntryN != 0u && g_C9ZDescCtxN < 8u &&
+                    Desc == 0u && Ctr == 0xFE000000u) {
+                    UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                    Print(L"C9ZDESCCTX[%u] pc=0x%x r1=0x%x r2=0x%x "
+                          L"savedtoc=0x%x lr=0x%x ctr=0x%x r3=0x%x\n",
+                          (UINT64)g_C9ZDescCtxN, Current, R1,
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                          CpuRead32(R1 + 0x14u),
+                          g_PpcContext.Lr & 0xFFFFFFFFu, Ctr,
+                          g_PpcContext.Gpr[3] & 0xFFFFFFFFu);
+                    g_C9ZDescCtxN++;
+                }
+                if (g_QdReturnDone != 0u && g_C9LoopUpp == 0u &&
+                    Current == 0x4091ED30u) {
+                    UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                    g_C9LoopUpp = 1u;
+                    Print(L"C9LOOPUPP pc=0x4091ED30 r3=0x%08x r4=0x%08x "
+                          L"r5=0x%08x r1=0x%08x [r1+8]=0x%08x lr=0x%08x "
+                          L"desc=0x%08x ctr=0x%08x toc=0x%08x\n",
+                          g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[5] & 0xFFFFFFFFu, R1,
+                          CpuRead32(R1 + 8u),
+                          g_PpcContext.Lr & 0xFFFFFFFFu, Desc, Ctr,
+                          CpuRead32(Desc + 4u));
+                }
+                if (g_C9ResUpp != 0u && Desc == 0x00A00228u &&
+                    g_C9NullSiteN < 16u) {
+                    BOOLEAN Seen = FALSE;
+                    for (UINT32 I = 0; I < g_C9NullSiteN; I++) {
+                        if (g_C9NullSitePc[I] == Current &&
+                            g_C9NullSiteCtr[I] == Ctr) {
+                            Seen = TRUE;
+                            break;
+                        }
+                    }
+                    if (!Seen) {
+                        UINT32 N = g_C9NullSiteN++;
+                        g_C9NullSitePc[N] = Current;
+                        g_C9NullSiteCtr[N] = Ctr;
+                        Print(L"C9NULLSITE[%u] pc=0x%08x ctr=0x%08x\n",
+                              N, Current, Ctr);
+                    }
+                }
+                if (!SkipHighCtrFix &&
+                (Ctr == 0u ||
+
                 (Ctr >= 0x00A00000u && Ctr < 0x40800000u) ||
-                Ctr >= 0x50C00000u) {
+                Ctr >= 0x50C00000u) &&
+                !((g_C9ResImp != 0u && Current == 0x4091ED30u &&
+                   Desc == 0x00A00228u) ||
+                   (g_C9ResUpp != 0u && Current == 0x4091ED18u &&
+                    Desc == 0x00A00228u) ||
+                    (g_C9ResUpp != 0u && Desc >= NAT_MEM_STUB_BASE &&
+                     Desc < NAT_MEM_STUB_BASE + NAT_MEM_MAXSTUB * 8u &&
+                     ((Desc - NAT_MEM_STUB_BASE) % 8u) == 0u &&
+                     NatMemStubHandler[(Desc - NAT_MEM_STUB_BASE) / 8u] ==
+                         NAT_MEM_H_GETNEWDLG) ||
+                    (Ctr >= NAT_MEM_STUB_CODE &&
+                     Ctr < NAT_MEM_STUB_CODE + NAT_MEM_MAXSTUB * 4u) ||
+                    (g_C9DescReadN != 0u && Ctr == 0x80BF0808u &&
+                     Desc >= 0x4BF6D764u && Desc <= 0x4BF6D960u))) {
+
+
                 Print(L"C6NULLFIX[%u] pc=0x%08x ctr=0x%08x desc=0x%08x "
                       L"route=0x0000BA20\n",
                       g_C6NullFix, Current, Ctr, Desc);
+                if (Desc == 0x00A00228u && g_C9Desc228N < 2u) {
+                    Print(L"C9DESC228[%u] d=%08x %08x %08x %08x %08x "
+                          L"%08x %08x %08x ctr=%08x %08x %08x %08x\n",
+                          (UINT64)g_C9Desc228N,
+                          CpuRead32(0x00A00228u), CpuRead32(0x00A0022Cu),
+                          CpuRead32(0x00A00234u), CpuRead32(0x00A00238u),
+                          CpuRead32(0x00A00239u), CpuRead32(0x00A0023Au),
+                          CpuRead32(0x00A0023Cu), CpuRead32(0x00A00240u),
+                          CpuRead32(Ctr), CpuRead32(Ctr + 4u),
+                          CpuRead32(Ctr + 8u), CpuRead32(Ctr + 12u));
+                    g_C9Desc228N++;
+                }
                 g_C6NullFix++;
                 if (Desc >= 0x00000040u && Desc < 0x00A00000u) {
                     CpuWrite32(Desc, 0x0000BA28u);
@@ -10150,6 +12488,33 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
             Current == 0x0001A940u) {
             Print(L"C6AFTERNULL pc=0x0001A940\n");
             g_C6AfterNull = 1u;
+        }
+        if (g_C6Progress != 0u && g_C9BlrZCtxN < 16u &&
+            Instr == 0x4E800020u && g_PpcContext.Lr == 0u &&
+            Current == 0x4090A668u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            Print(L"C9BLRZCTX[%u] pc=0x%x r1=0x%x r2=0x%x "
+                  L"slot8=0x%x slot14=0x%x slot68=0x%x "
+                  L"c7=0x%x c8=0x%x ctr=0x%x\n",
+                  (UINT64)g_C9BlrZCtxN, Current, R1,
+                  g_PpcContext.Gpr[2] & 0xFFFFFFFFu, CpuRead32(R1 + 8u),
+                  CpuRead32(R1 + 0x14u), CpuRead32(R1 + 0x68u), g_C7Epi,
+                  g_C8Ret, g_PpcContext.Ctr & 0xFFFFFFFFu);
+            g_C9BlrZCtxN++;
+        }
+        if (g_C6Progress != 0u && g_C9BlrZFixN < 64u &&
+            Instr == 0x4E800020u && g_PpcContext.Lr == 0u &&
+            Current == 0x4090A668u) {
+            UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+            if (CpuRead32(R1 + 8u) == 0u) {
+                CpuWrite32(R1 + 8u, 0x0055EB6Cu);
+                g_PpcContext.Lr = 0x0055EB6Cu;
+                if (g_C9BlrZFixN == 0u) {
+                    Print(L"C9BLRZFIX[0] pc=0x%x r1=0x%x lr=0x55EB6C\n",
+                          Current, R1);
+                }
+                g_C9BlrZFixN++;
+            }
         }
         if (g_C6Progress != 0u && g_C6Bclr < 256u &&
             Instr == 0x4E800020u && g_PpcContext.Lr == 0u) {
@@ -10206,6 +12571,16 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
         if (g_DrNativeHandoff != 0u && g_C4FramebufferWrites != 0u &&
             g_QdRenderSteered == 0u) {
             g_QdRenderSteered = 1u;
+            {
+                UINT32 QdFrame = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                UINT32 QdCallerLr = g_PpcContext.Lr & 0xFFFFFFFFu;
+                Print(L"QDSTEELCALLER r1=0x%08x [r1+8]=0x%08x "
+                      L"[r1+0x14]=0x%08x lr=0x%08x\n",
+                      QdFrame, CpuRead32(QdFrame + 8u),
+                      CpuRead32(QdFrame + 0x14u), QdCallerLr);
+                g_QdReturnFrame = QdFrame;
+                g_QdReturnToc = CpuRead32(QdFrame + 0x14u);
+            }
             g_PpcContext.Gpr[2] = 0x000945F8u;
             g_PpcContext.Gpr[3] = 0u;
             g_PpcContext.Gpr[29] = 0x0000B940u;
@@ -10540,6 +12915,154 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
                       CpuRead32(QdRec + 0x60u),
                       CpuRead16(QdRec + 0u), CpuRead16(QdRec + 2u),
                       CpuRead16(QdRec + 4u), CpuRead16(QdRec + 6u));
+            }
+            if (g_QdReturnDone != 0u && g_C9ResArg2 == 0u &&
+                Current == 0x0055D29Cu) {
+                UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+                UINT32 Desc = R2 - 0x140u;
+                UINT32 Target = CpuRead32(Desc);
+                UINT32 Toc = CpuRead32(Desc + 4u);
+                g_C9ResArg2 = 1u;
+                Print(L"C9RESARG2 pc=0x0055D29C r2=0x%08x desc=0x%08x "
+                      L"target=0x%08x toc=0x%08x r3=0x%08x r4=0x%08x\n",
+                      R2, Desc, Target, Toc,
+                      g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[4] & 0xFFFFFFFFu);
+                for (UINT32 i = 0; i < 12u; i++) {
+                    Print(L"C9RESDUMP target+0x%03x = 0x%08x\n", i * 4u,
+                          CpuRead32(Target + i * 4u));
+                }
+                for (UINT32 i = 0; i < 8u; i++) {
+                    Print(L"C9RESDUMP toc+0x%03x = 0x%08x\n", i * 4u,
+                          CpuRead32(Toc + i * 4u));
+                }
+            }
+            if (g_QdReturnDone != 0u && g_C9ResArg == 0u &&
+                Current == 0x0055F0CCu) {
+                UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+                UINT32 Desc = R2 - 0x140u;
+                g_C9ResArg = 1u;
+                Print(L"C9RESARG pc=0x0055F0CC r2=0x%08x desc=0x%08x "
+                      L"target=0x%08x toc=0x%08x r3=0x%08x r4=0x%08x\n",
+                      R2, Desc, CpuRead32(Desc), CpuRead32(Desc + 4u),
+                      g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[4] & 0xFFFFFFFFu);
+            }
+            if (g_C9ResSeen != 0u) {
+                UINT32 R2Now = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+                if (R2Now == 0xA0002000u && g_C9R2PrevVal != 0xA0002000u &&
+                    g_C9R2TrN < 8u) {
+                    UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                    UINT32 N = g_C9R2TrN++;
+                    Print(L"C9R2BAD[%u] pc=0x%08x instr=0x%08x lr=0x%08x "
+                          L"prevpc=0x%08x previnstr=0x%08x prevr2=0x%08x "
+                          L"r1=0x%08x saved=0x%08x r3=0x%08x\n",
+                          N, Current, Instr, g_PpcContext.Lr & 0xFFFFFFFFu,
+                          g_C9R2PrevPc, g_C9R2PrevInstr, g_C9R2PrevVal, R1,
+                          CpuRead32(R1 + 0x14u),
+                          g_PpcContext.Gpr[3] & 0xFFFFFFFFu);
+                }
+                if (R2Now >= 0x00700000u && R2Now < 0x00800000u) {
+                    g_C9GoodToc = R2Now;
+                }
+                g_C9R2PrevVal = R2Now;
+                g_C9R2PrevPc = Current;
+                g_C9R2PrevInstr = Instr;
+            }
+            if (g_C9EntryN != 0u) {
+                UINT32 Cur = CpuRead32(0x0000A092u);
+                if (Cur == 0xA0002000u && g_C9SlotPrev != 0xA0002000u &&
+                    g_C9SlotTrN < 8u) {
+                    UINT32 N = g_C9SlotTrN++;
+                    Print(L"C9SLOTWRITE[%u] pc=0x%08x instr=0x%08x "
+                          L"lr=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x "
+                          L"prev=0x%08x\n",
+                          N, Current, Instr, g_PpcContext.Lr & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                          g_C9SlotPrev);
+                }
+                g_C9SlotPrev = Cur;
+            }
+            if (g_C9ResSeen != 0u && g_C9R2BadN < 8u) {
+                UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                UINT32 Saved = CpuRead32(R1 + 0x14u);
+                if (Saved == 0xA0002000u) {
+                    UINT32 N = g_C9R2BadN++;
+                    Print(L"C9R2SLOT[%u] pc=0x%08x instr=0x%08x lr=0x%08x "
+                          L"r1=0x%08x saved=0x%08x r2=0x%08x r3=0x%08x "
+                          L"fix=%u\n",
+                          N, Current, Instr, g_PpcContext.Lr & 0xFFFFFFFFu,
+                          R1, Saved, g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                          g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                          g_C9Ed54FixN);
+                }
+            }
+            if (g_C9EntryN != 0u && g_C9Eb6CFixN < 64u &&
+                (g_PpcContext.Gpr[2] & 0xFFFFFFFFu) == 0xA0002000u &&
+                Current >= 0x0055EB6Cu && Current <= 0x0055EBB0u &&
+                Instr == 0x80410014u) {
+                UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                if (CpuRead32(R1 + 0x14u) == 0xA0002000u) {
+                    if (g_C9Eb6CFixN == 0u) {
+                        Print(L"C9EB6CFIX[0] pc=0x%08x r1=0x%08x "
+                              L"oldr2=0x%08x newr2=0x0079800C lr=0x%08x\n",
+                              Current, R1,
+                              g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                              g_PpcContext.Lr & 0xFFFFFFFFu);
+                    }
+                    g_C9Eb6CFixN++;
+                    g_PpcContext.Gpr[2] = 0x0079800Cu;
+                }
+            }
+            if (g_QdReturnDone != 0u && g_C9ResArg != 0u &&
+                Current == 0x0055D2A4u) {
+                UINT32 Res = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
+                UINT32 R1 = g_PpcContext.Gpr[1] & 0xFFFFFFFFu;
+                UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+                UINT32 ImpDesc = R2 - 0x140u;
+                UINT32 SavedToc = CpuRead32(R1 + 0x14u);
+                UINT32 Upp = CpuRead32(0x00000E7Cu);
+                UINT32 Base = Upp & ~1u;
+                Print(L"C9RESRET pc=0x0055D2A4 result=0x%08x [result]=0x%08x "
+                      L"r1=0x%08x [r1+14]=0x%08x r2=0x%08x imp=0x%08x "
+                      L"target=0x%08x toc=0x%08x upp=0x%08x trap=0x%04x "
+                      L"code=0x%08x desc=0x%08x,0x%08x\n",
+                      Res, CpuRead32(Res), R1, SavedToc, R2, ImpDesc,
+                      CpuRead32(ImpDesc), CpuRead32(ImpDesc + 4u),
+                      Upp, CpuRead16(Base), NatMemRead32(Base + 20u),
+                      NatMemRead32(Base + 20u), NatMemRead32(Base + 24u));
+            }
+            if (g_QdReturnDone != 0u && g_C9RectIn == 0u &&
+                Current == 0x0055D128u) {
+                UINT32 R3 = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
+                UINT32 R8 = CpuRead32(R3);
+                g_C9RectIn = 1u;
+                Print(L"C9RECTIN pc=0x0055D128 r3=0x%08x [r3]=0x%08x "
+                      L"r8=0x%08x count=%d words=0x%08x,0x%08x\n",
+                      R3, R8, R8, (INT16)CpuRead16(R8), CpuRead32(R8),
+                      CpuRead32(R8 + 4u));
+            }
+            if (g_QdReturnDone != 0u && g_C9LoopArg == 0u &&
+                Current == 0x0055D194u) {
+                UINT32 R29 = g_PpcContext.Gpr[29] & 0xFFFFFFFFu;
+                UINT32 R30 = g_PpcContext.Gpr[30] & 0xFFFFFFFFu;
+                UINT32 R31 = g_PpcContext.Gpr[31] & 0xFFFFFFFFu;
+                g_C9LoopArg = 1u;
+                Print(L"C9LOOPARG pc=0x0055D194 r3=0x%08x r4=0x%08x "
+                      L"r5=0x%08x lr=0x%08x r29=0x%08x r30=0x%08x "
+                      L"idx=0x%08x [r29]=%04x,%04x,%04x,%04x "
+                      L"[r30]=%04x,%04x,%04x,%04x [r31]=%04x,%04x,%04x,%04x\n",
+                      g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                      g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
+                      g_PpcContext.Lr & 0xFFFFFFFFu, R29, R30, R31,
+                      CpuRead16(R29), CpuRead16(R29 + 2u), CpuRead16(R29 + 4u),
+                      CpuRead16(R29 + 6u), CpuRead16(R30), CpuRead16(R30 + 2u),
+                      CpuRead16(R30 + 4u), CpuRead16(R30 + 6u), CpuRead16(R31),
+                      CpuRead16(R31 + 2u), CpuRead16(R31 + 4u),
+                      CpuRead16(R31 + 6u));
             }
             if (g_C6Progress == 0u && Current == 0x0001EC18u &&
                 g_QdRenderSteered != 0u && g_C4BlitPrinted != 0u) {
@@ -11706,7 +14229,7 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
                         // the trap pointers into the low-RAM trap table.
                         {
                             UINT32 Ns;
-                            UINT32 NsSrc = PPC_OS_RUNTIME_GUEST_BASE + 0x1B400u;
+                            UINT32 NsSrc = 0x1B400u;
                             // Mirror the native bootstrap image flat
                             // (fork offset X -> low-RAM X): the 0x1B820
                             // bootstrap `b 0x4618C` (targets within the fork
@@ -11720,7 +14243,7 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
                             // 0x95820 = 0x945F8 + max imm 0x1220 + 8).
                             for (Ns = 0; Ns < 0x7AC00u; Ns += 4) {
                                 CpuWrite32(0x0001B400u + Ns,
-                                           CpuRead32(NsSrc + Ns));
+                                           NatCfmForkRead32(NsSrc + Ns));
                             }
                             Print(L"  STAGE-NATIVE low-RAM 0x1B400 <- SysBase+"
                                   L"0x1B400 (%u bytes, through 0x96000; covers "
@@ -11782,8 +14305,7 @@ CpuRead32(0x0004618Cu),
                             // SDR1==0 guard in PpcTranslateEffective now keeps
                             // these accesses flat automatically.
                             for (Fk = 0x00096000u; Fk < 0x002A2B0Au; Fk += 4) {
-                                CpuWrite32(Fk,
-                                           CpuRead32(PPC_OS_RUNTIME_GUEST_BASE + Fk));
+                                CpuWrite32(Fk, NatCfmForkRead32(Fk));
                             }
                             Print(L"  FORK-MIRROR low-RAM 0x96000..0x2A2B0A <- "
                                   L"guest (unconditional; PATH2 terminal jump): "
@@ -12414,6 +14936,14 @@ CpuRead32(0x00100000u),
                 PpcCopyGuestMemory(0x52000000u,
                                    PPC_OS_RUNTIME_GUEST_BASE + 0x0C2260u,
                                    0x61A060u);
+                {
+                    UINT32 Src = PPC_OS_RUNTIME_GUEST_BASE + 0x0C2260u +
+                                 (0x8182F5F4u - 0x81000000u);
+                    Print(L"C9RAWDESC[0] src=0x%x dst=0x8182F5F4 "
+                          L"srcwords=0x%x,0x%x dstwords=0x%x,0x%x\n",
+                          Src, CpuRead32(Src), CpuRead32(Src + 4u),
+                          CpuRead32(0x8182F5F4u), CpuRead32(0x8182F5F8u));
+                }
                 Print(L"  BIGFIX mirrored RAM-Rom block "
                       L"(fork 0xC2260, 6.4MB) -> 68K window 0x81000000; "
                       L"[0x81000000]=0x%08x [0x81000060]=0x%08x "
@@ -13492,7 +16022,7 @@ static const UINT32 Ranges[8][2] = {
                     UINT32 A;
                     Print(L"  CDUMP 0x%08x..0x%08x:\n", Lo, Hi);
                     for (A = Lo; A < Hi; A += 16) {
-                        CHAR16 M0[24], M1[24], M2[24], M3[24];
+                        CHAR16 M0[48], M1[48], M2[48], M3[48];
                         PpcDecodeInstruction(CpuRead32(A), M0, sizeof(M0));
                         PpcDecodeInstruction(CpuRead32(A + 4), M1, sizeof(M1));
                         PpcDecodeInstruction(CpuRead32(A + 8), M2, sizeof(M2));
@@ -13534,7 +16064,7 @@ static const UINT32 Ranges[8][2] = {
                   (UINTN)(TailCount < 300 ? TailCount : 300));
             for (UINTN TT = 0; TT < 300 && TT < TailCount; TT++) {
                 UINTN Idx = (TailStart + 4096 - 1 - TT) % 4096;
-                CHAR16 Mn[24];
+                CHAR16 Mn[48];
                 PpcDecodeInstruction(TailInst[Idx], Mn, sizeof(Mn));
                 Print(L"   [%02u] pc=0x%08x op=%08x  %s\n",
                       (UINTN)TT + 1, TailPc[Idx], TailInst[Idx], Mn);
@@ -14313,6 +16843,72 @@ static const UINT32 Ranges[8][2] = {
                           (UINTN)g_PpcContext.Gpr[28],
                           (UINTN)g_PpcContext.Gpr[1],
                           (UINTN)g_PpcContext.Msr);
+                    if (g_C9ResUpp != 0u && g_C9StopCallN == 0u) {
+                        Print(L"C9STOPCALL[0] lastpc=0x%x pc=0x%x "
+                              L"r12=0x%x ctr=0x%x lr=0x%x r1=0x%x r2=0x%x\n",
+                              g_LastPc, (UINTN)g_PpcContext.Pc,
+                              (UINTN)g_PpcContext.Gpr[12],
+                              (UINTN)g_PpcContext.Ctr,
+                              (UINTN)g_PpcContext.Lr,
+                              (UINTN)g_PpcContext.Gpr[1],
+                              (UINTN)g_PpcContext.Gpr[2]);
+                        g_C9StopCallN++;
+                    }
+                    if (g_C9ResUpp != 0u && g_C9StopDescN == 0u) {
+                        UINT32 Dr2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
+                        UINT32 Desc = Dr2 - 0x584u;
+                        Print(L"C9STOPDESC[0] r2=0x%08x desc=0x%08x "
+                              L"words=0x%08x,0x%08x r12=0x%08x ctr=0x%08x\n",
+                              Dr2, Desc, CpuRead32(Desc), CpuRead32(Desc + 4u),
+                              (UINTN)g_PpcContext.Gpr[12],
+                              (UINTN)g_PpcContext.Ctr);
+                        g_C9StopDescN++;
+                    }
+                    if (g_C9ResUpp != 0u && g_C9StopR12N == 0u) {
+                        UINT32 R12 = g_PpcContext.Gpr[12] & 0xFFFFFFFFu;
+                        Print(L"C9STOPR12[0] r12=0x%08x words=0x%08x,0x%08x "
+                              L"r0=0x%08x lr=0x%08x\n",
+                              R12, CpuRead32(R12), CpuRead32(R12 + 4u),
+                              (UINTN)g_PpcContext.Gpr[0],
+                              (UINTN)g_PpcContext.Lr);
+                        g_C9StopR12N++;
+                    }
+                    if (g_C9ResUpp != 0u && g_C9StopLastN == 0u &&
+                        g_LastPc >= 0x10u) {
+                        UINT32 Last = g_LastPc & ~3u;
+                        Print(L"C9STOPLAST[0] lastpc=0x%08x words=", Last);
+                        for (I = 0; I < 8u; I++) {
+                            Print(L" %08x", (UINTN)CpuRead32(Last + I * 4u));
+                        }
+                        Print(L"\n");
+                        g_C9StopLastN++;
+                    }
+                    if (g_C9JtCtxN != 0u) {
+                        UINTN Qi, Qn = (g_C9PcN < 64u) ? g_C9PcN : 64u;
+                        Print(L"C9PCRING n=%u\n", (UINT64)Qn);
+                        for (Qi = 0; Qi < Qn; Qi++) {
+                            UINTN Qx = (g_C9PcN - Qn + Qi) & 63u;
+                            Print(L"C9PC[%u] 0x%08x\n", (UINT64)Qi,
+                                  g_C9PcRing[Qx]);
+                        }
+                    }
+                }
+                if (g_C9ResUpp != 0u && g_C9StopMemN < 8u &&
+                    g_PpcContext.Pc >= 0x10u) {
+                    UINT32 Base = (g_PpcContext.Pc & ~3u) - 0x10u;
+                    Print(L"C9STOPMEM[%u] pc=0x%08x inst=0x%08x base=0x%08x words=",
+                          g_C9StopMemN, (UINTN)g_PpcContext.Pc, (UINTN)Instr,
+                          (UINTN)Base);
+                    for (I = 0; I < 8u; I++) {
+                        Print(L" %08x", (UINTN)CpuRead32(Base + I * 4u));
+                    }
+                    Print(L"\n");
+                    Print(L"C9STOPREG r0=0x%08x r2=0x%08x r28=0x%08x "
+                          L"lr=0x%08x ctr=0x%08x cr=0x%08x\n",
+                          (UINTN)g_PpcContext.Gpr[0], (UINTN)g_PpcContext.Gpr[2],
+                          (UINTN)g_PpcContext.Gpr[28], (UINTN)g_PpcContext.Lr,
+                          (UINTN)g_PpcContext.Ctr, (UINTN)g_PpcContext.Cr);
+                    g_C9StopMemN++;
                 }
                 {
                     UINT32 Dr2 = g_PpcContext.Gpr[2];
@@ -14817,6 +17413,8 @@ for (W = 0x40B6D780u; W < 0x40B6D810u; W += 16) {
             g_PpcContext.ExceptionPending = PPC_EXCEPTION_DECREMENTER;
         }
         static int loop_cnt=0; if(g_PpcContext.Pc==0x4090F4F4){ loop_cnt++; if(loop_cnt>5){ extern UINT32 g_LastCupSavedLr; Next = (g_LastCupSavedLr>=0x40800000&&g_LastCupSavedLr<0x50C00000)?g_LastCupSavedLr:(g_PpcContext.Pc+8); loop_cnt=0; } } else { loop_cnt=0; } g_PpcContext.Pc = Next;
+        g_C9PrevFetchPc = Current;
+        g_C9PrevFetchInstr = Instr;
     }
     Print(L"  PROGRESS[END] PC=0x%08x LR=0x%08x r1=0x%08x r3=0x%08x r8=0x%08x r28=0x%08x SPRG4=0x%08x\n",
           g_PpcContext.Pc, g_PpcContext.Lr, g_PpcContext.Gpr[1], g_PpcContext.Gpr[3],

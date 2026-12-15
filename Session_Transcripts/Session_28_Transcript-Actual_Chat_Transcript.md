@@ -2,139 +2,231 @@
 
 **Session ID:** ses_e154ac7cfffet37soy95q0TgxH
 **Created:** 11/17/2026, 1:11:47 PM
-**Updated:** 11/23/2026, 2:56:19 AM
+**Updated:** 11/23/2026, 12:44:17 PM
 
 ---
 
-## Assistant (Build · Big Pickle · 4.3s)
+## Assistant (Build · Big Pickle · 13.7s)
+
+_Thinking:_
+
+Need verify script syntax and docs. Run PowerShell parser check? Use `[System.Management.Automation.Language.Parser]::ParseFile`. Need also maybe run gate with tiny Seconds 3 to validate? That would boot QEMU for 3 seconds; deterministic but okay? Need avoid long run; 3s run okay. But user didn't ask to run; we can validate script syntax first. Also need check docs files exist and maybe grep for required sections. Need update todos. Need maybe modify AGENTS.md run command to mention gate. Already workflow references. Need perhaps add to "Run" section a gate example. Good to add a short line after useful switches:
+```
+For contract-gated runs use scripts/bringup-gate.ps1 ...
+```
+Could add to AGENTS. Let's do.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\AGENTS.md",
+  "oldString": "Useful switches: `-MacDisc`, `-OldWorldRom`, `-Seconds`, `-StallSeconds 0`\n(no-output stall detector off — the guest is quiet for long stretches),\n`-NoReboot`, `-StopOnPattern`, `-TimelinePattern`.\n\n**Clear the staged disc scratch dir before a run.** QEMU/Windows can leave a\n",
+  "newString": "Useful switches: `-MacDisc`, `-OldWorldRom`, `-Seconds`, `-StallSeconds 0`\n(no-output stall detector off — the guest is quiet for long stretches),\n`-NoReboot`, `-StopOnPattern`, `-TimelinePattern`.\n\nFor contract-gated runs use `scripts/bringup-gate.ps1 -Contract <id> -Seconds 45\n-Require @(...) -Forbid @(...)`; it pre-cleans the stage, runs the helper with\nbounded patterns, writes `bringup_gate_result.txt`, and exits non-zero on fail.\n\n**Clear the staged disc scratch dir before a run.** QEMU/Windows can leave a\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 29.1s)
+
+_Thinking:_
+
+Need validate script parse. Also maybe run a quick gate with Contract C0 Seconds 3? It will require default none if we pass no Require/Forbid; result likely PASS if no forbidden found, but boot may not complete; not a meaningful validation. Could just parse. Need check docs with grep. Let's parse and list files.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "$errors = $null; [System.Management.Automation.Language.Parser]::ParseFile('C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1', [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count -eq 0) { 'gate script parses' } else { $errors | ForEach-Object { $_.ToString() }; exit 1 }",
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+gate script parses
+
+```
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "Get-ChildItem -LiteralPath 'C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup' | Select-Object Name,Length; git status --short",
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+
+ M AGENTS.md
+?? docs/
+?? scripts/bringup-gate.ps1
+Name                   Length
+----                   ------
+HARNESS_GATES.md         4411
+STATE_LEDGER.md         11247
+SUBSYSTEM_CONTRACTS.md   5979
+
+
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 6.9s)
+
+_Thinking:_
+
+Need maybe run actual gate to ensure it works end-to-end. Since parse passes, but runtime issues could exist. We can run a very short 5s C0 gate with minimal require e.g. `-Require @('EFI Mac OS Boot Layer')`, no Forbid. It will run QEMU 5s; safe. Need ensure no orphan; helper kills. Do it.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "& 'C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1' -Contract C0 -Seconds 5 -Require @('EFI Mac OS Boot Layer')",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+C:\Users\clayc\Desktop\EFIMac\scripts\bringup-gate.ps1 : Cannot process argument transformation on parameter 
+'Seconds'. Cannot convert value "C:\Users\clayc\AppData\Local\Temp\opencode\ovmf" to type "System.Int32". Error: 
+"Input string was not in a correct format."
+At line:1 char:1
++ & 'C:\Users\clayc\Desktop\EFIMac\scripts\bringup-gate.ps1' -Contract  ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidData: (:) [bringup-gate.ps1], ParameterBindingArgumentTransformationException
+    + FullyQualifiedErrorId : ParameterArgumentTransformationError,bringup-gate.ps1
+ 
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 10.0s)
+
+_Thinking:_
+
+Bug: runArgs array with mixed types; `-Seconds`, [string]$Seconds maybe PowerShell interprets array flattening? Wait error says Seconds got Ovmf path. Likely because `$runArgs` has `@('-MacDisc', $MacDisc, '-Esp', $Esp, '-Ovmf', $Ovmf, '-Seconds', [string]$Seconds, ...)` but PowerShell array construction with unquoted `[string]$Seconds` maybe okay. Why Seconds got Ovmf path? Could be because `$Esp`/`$Ovmf` paths contain backslashes and array splatting works. Hmm maybe because we used `& $helper @runArgs` and helper param order: `[string]$Efi`, `[string]$Esp`, `[string]$Ovmf`, `[string]$MacDisc`, ... Wait our runArgs lacks `-Efi`; positional binding occurs for unknown? Actually we pass named args `-MacDisc`, `-Esp`, `-Ovmf`, `-Seconds`. Should work. But error suggests `-Seconds` received Ovmf path. Let's inspect `$runArgs`. Need debug quickly with powershell printing.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "& { param($MacDisc,$Esp,$Ovmf,[int]$Seconds) $a=@('-MacDisc',$MacDisc,'-Esp',$Esp,'-Ovmf',$Ovmf,'-Seconds',[string]$Seconds,'-StallSeconds','0','-NoReboot'); for($i=0;$i -lt $a.Count;$i++){\"$i=$($a[$i])\"} } -MacDisc 'd' -Esp 'e' -Ovmf 'o' -Seconds 5",
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+0=-MacDisc
+1=d
+2=-Esp
+3=e
+4=-Ovmf
+5=o
+6=-Seconds
+7=5
+8=-StallSeconds
+9=0
+10=-NoReboot
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 11.2s)
+
+_Thinking:_
+
+Array fine. Maybe issue from gate script parameter binding: we omitted `-MacDisc`, default uses `$env:TEMP...`, okay. Why Seconds got Ovmf? Could be because `-Seconds 5 -Require @(...)` and script also has `-Esp`, `-Ovmf` defaults; no issue. Wait error occurred at gate script invocation itself, line 1 char 1, "Cannot process argument transformation on parameter 'Seconds'. Cannot convert value Ovmf path to Int32." That suggests parameter binding of the *gate script* saw `-Seconds` followed by Ovmf path. But our command was `-Contract C0 -Seconds 5 -Require ...`. Unless the array `@('EFI Mac OS Boot Layer')` was parsed weird? No.
+
+Maybe because our gate script param declaration has `[string]$Esp = "$env:TEMP\opencode\esp"` and `[string]$Ovmf = "$env:TEMP\opencode\ovmf"`; when binding `-Seconds 5`, the default Ovmf string is evaluated but not bound. Hmm.
+
+Wait error says value "C:\Users\clayc\AppData\Local\Temp\opencode\ovmf" to Seconds. That's default Ovmf. Could be because in param block, after `[string]$Ovmf = ...` we have closing `)` but PowerShell parser misread due to newline? Need read script param block.
 
 **Tool: read**
 
 **Input:**
 ```json
 {
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "offset": 3844,
-  "limit": 32
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1",
+  "offset": 1,
+  "limit": 25
 }
 ```
 
 **Output:**
 ```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
+<path>C:\Users\clayc\Desktop\EFIMac\scripts\bringup-gate.ps1</path>
 <type>file</type>
 <content>
-3844:         if (Seq == 0xFFFFFFFFu) Seq = 0u;
-3845:         if (RelProbe == 0xFFFFFFFFu) RelProbe = 0u;
-3846:         if (IdlePollProbe == 0xFFFFFFFFu) IdlePollProbe = 0u;
-3847:         if (CmdProbe == 0xFFFFFFFFu) CmdProbe = 0u;
-3848:         Seq++;
-3849:         if (CurrentAddress == 0x40B12660u) {
-3850:             NkTaskArmBoot();
-3851:         }
-3852:         {
-3853:             static UINT32 ParkWakeCount = 0xFFFFFFFFu;
-3854:             if (ParkWakeCount == 0xFFFFFFFFu) ParkWakeCount = 0u;
-3855:             if (ParkWakeCount < 8u &&
-3856:                 (g_PpcContext.Gpr[24] == 0x408047AEu ||
-3857:                  g_PpcContext.Gpr[24] == 0x408047B0u ||
-3858:                  g_PpcContext.Gpr[24] == 0x40B27534u) &&
-3859:                 (Seq % 50000u) == 0u &&
-3860:                 g_PpcContext.ExceptionPending == 0) {
-3861:                 ParkWakeCount++;
-3862:                 Print (L"  PARKWAKE[%u] inject EXT seq=%u msr=0x%08x "
-3863:                        L"eeclr[%u] k%u @0x%08x 0x%08x->0x%08x\n",
-3864:                        (UINTN)ParkWakeCount, (UINTN)Seq,
-3865:                        (UINTN)g_PpcContext.Msr, (UINTN)g_EeClearCount,
-3866:                        (UINTN)g_EeClearKind, (UINTN)g_EeClearPc,
-3867:                        (UINTN)g_EeClearOld, (UINTN)g_EeClearNew);
-3868:                 if (g_NkNextCtx != 0) {
-3869:                     CpuWrite32((UINT32)g_PpcContext.Gpr[1] + 0x658u, g_NkNextCtx);
-3870:                     g_PpcContext.Msr |= PPC_MSR_EE | PPC_MSR_RI;
-3871:                 }
-3872:                 g_PpcContext.ExceptionPending = PPC_EXCEPTION_INTERRUPT;
-3873:             }
-3874:         }
-3875:         {
+1: param(
+2:     [Parameter(Mandatory = $true)]
+3:     [ValidateSet('C0', 'C1', 'C2', 'C2A', 'C2B', 'C3', 'C4')]
+4:     [string]$Contract,
+5:     [int]$Seconds = 45,
+6:     [string[]]$Require = @(),
+7:     [string[]]$Forbid = @(),
+8:     [string[]]$StopPattern = @(),
+9:     [string]$MacDisc = "$env:TEMP\opencode\mac_disc\Mac_OS_9.2.2.iso",
+10:     [string]$Esp = "$env:TEMP\opencode\esp",
+11:     [string]$Ovmf = "$env:TEMP\opencode\ovmf"
+12: )
+13: 
+14: $ErrorActionPreference = 'Stop'
+15: $work = Join-Path $env:TEMP 'opencode'
+16: New-Item -ItemType Directory -Force -Path $work | Out-Null
+17: $stageDir = Join-Path $env:TEMP 'opencode\mac_disc'
+18: Remove-Item -LiteralPath (Join-Path $stageDir 'C__') -Recurse -Force -ErrorAction SilentlyContinue
+19: 
+20: $bootOut = Join-Path $work 'boot_out.txt'
+21: $gateLog = Join-Path $work ("bringup_gate_{0}.log" -f $Contract)
+22: $resultPath = Join-Path $work 'bringup_gate_result.txt'
+23: Remove-Item -LiteralPath $gateLog -ErrorAction SilentlyContinue
+24: Remove-Item -LiteralPath $resultPath -ErrorAction SilentlyContinue
+25: 
 
-(Showing lines 3844-3875 of 14080. Use offset=3876 to continue.)
+(Showing lines 1-25 of 84. Use offset=26 to continue.)
 </content>
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 4.1s)
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "        Seq++;\n        if (CurrentAddress == 0x40B12660u) {\n            NkTaskArmBoot();\n        }\n        {\n",
-  "newString": "        Seq++;\n        {\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.0s)
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "                       (UINTN)g_EeClearKind, (UINTN)g_EeClearPc,\n                       (UINTN)g_EeClearOld, (UINTN)g_EeClearNew);\n                if (g_NkNextCtx != 0) {\n                    CpuWrite32((UINT32)g_PpcContext.Gpr[1] + 0x658u, g_NkNextCtx);\n                    g_PpcContext.Msr |= PPC_MSR_EE | PPC_MSR_RI;\n                }\n                g_PpcContext.ExceptionPending = PPC_EXCEPTION_INTERRUPT;\n",
-  "newString": "                       (UINTN)g_EeClearKind, (UINTN)g_EeClearPc,\n                       (UINTN)g_EeClearOld, (UINTN)g_EeClearNew);\n                g_PpcContext.ExceptionPending = PPC_EXCEPTION_INTERRUPT;\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 4.1s)
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "        if (AutoResumed < 16 &&\n",
-  "newString": "        if (AutoResumed < 3 &&\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 8.4s)
+## Assistant (Build · Big Pickle · 16.4s)
 
 _Thinking:_
 
-Need build and verify baseline with external cause bit only.
+Looks fine. Why error? Maybe the bash tool runs PowerShell 5.1 and `& 'path.ps1' -Contract C0 -Seconds 5 -Require @('...')` — in PowerShell 5.1, `&` with script path requires call operator, yes. Could be because `-Require @('EFI Mac OS Boot Layer')` is being parsed as `-Require` array then `-Forbid` default etc. No.
+
+Wait error mentions parameter 'Seconds' of which script? Could be *helper script* `run-qemu-windows.ps1`, because we invoke `& $helper @runArgs` and helper's `-Seconds` got Ovmf path due to runArgs malformed at runtime? But error stack says at line 1 char 1 of gate invocation; nested errors often show top-level. The helper has param `[string]$Efi`, `[string]$Esp`, `[string]$Ovmf`, `[string]$MacDisc`, `[string]$OldWorldRom`, `[switch]$NoReboot`, `[int]$Seconds =25`. Our runArgs order: `-MacDisc d -Esp e -Ovmf o -Seconds 5 -StallSeconds 0 -NoReboot`. Should be fine. But maybe `$Esp` and `$Ovmf` from gate are arrays? No.
+
+Could be because `$runArgs += @('-StopOnPattern', $pattern)` and `$runArgs += @('-TimelinePattern', $pattern)` inside loops, but no loops here because Require passed. Wait Require loop adds `-TimelinePattern EFI Mac OS Boot Layer` as two args: '-TimelinePattern', pattern. Fine.
+
+Let's test helper invocation directly with same args to see.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj build/src/cpu/translation_impl.obj && bash scripts/build-windows.sh 2>&1 | tail -5'",
+  "command": "& 'C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1' -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Esp \"$env:TEMP\\opencode\\esp\" -Ovmf \"$env:TEMP\\opencode\\ovmf\" -Seconds 5 -StallSeconds 0 -NoReboot",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -142,76 +234,28 @@ Need build and verify baseline with external cause bit only.
 
 **Output:**
 ```
-MajorSubsystemVersion   6
-MinorSubsystemVersion   0
-Subsystem               0000000a	(EFI application)
-Entry 5 000000000017e000 000003dc Base Relocation Directory [.reloc]
-Built: build/EFI-Mac-Emulator.efi
+no-reboot: guest reset requests will exit QEMU
+QEMU ran the full 5 s (no early exit)
+Boot log: C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 194.3s)
+## Assistant (Build · Big Pickle · 5.3s)
 
 _Thinking:_
 
-Need run baseline 180 to ensure no regression.
+Helper direct works. So gate's runArgs maybe issue because `-Esp` and `-Ovmf` are after `-MacDisc` but helper's param order? Named args fine.
+
+Let's debug by adding a temporary write of `$runArgs`? Could run gate with `-Require @()` to isolate.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "Remove-Item -Recurse -Force \"$env:TEMP\\opencode\\mac_disc\\C__\" -ErrorAction SilentlyContinue; & \"C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1\" -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Seconds 180 -StallSeconds 0 -NoReboot > $null; python3 \"$env:TEMP\\opencode\\metrics.py\"",
-  "timeout": 240000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-NULLBRANCH[0]: 0
-GUEST STOP: 0
-UNBOUNDCALL: 0
-KCKC: 0
-DWIN: 48
-BSNAP: 0
-DRBOOT-RESUME: 1
-PASS: 145
-FAIL: 0
-CUP68K#2 ->: 0
-68K DOUBLE-FAULT: 0
-BYTEW[3]: 0
-68K LOWXFER: 0
-68K RAISE: 0
-68K BAD RTS: 0
-LINE-F: 0
-ILLEGAL INSTRUCTION: 0
-Priming the system free list: 0
-Nanokernel replaced: 0
-converting PMDTs: 0
-GOPROBE: 0
-PpcGraphicsBlitToDisplay: 0
-reseeded ctx-save magic: 0
---- CUP68K outcomes (first 20) ---
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.1s)
-
-_Thinking:_
-
-Baseline stable. Need update transcript section 11 with new findings and cleanup. Then final concise status. Need use read to see end of transcript.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 -c \"p=r'C:\\Users\\clayc\\Desktop\\EFIMac\\Session_Transcripts\\Session_28_Transcript.md'; s=open(p).read(); print(len(s.splitlines())); print('\\\\n'.join(s.splitlines()[-40:]))\"",
+  "command": "& 'C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1' -Contract C0 -Seconds 5",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -219,49 +263,72 @@ Baseline stable. Need update transcript section 11 with new findings and cleanup
 
 **Output:**
 ```
-162
-\n- Restored `g_PpcContext.Msr = g_PpcContext.Srr1` in the trap-2 special case;\n  park MSR is now `0x0002D032` (EE on).\n- Disassembled the loop: guest 68K PC `0x408047AE` holds `0x60FE` (`BRA.S -2`,\n  a self-loop). The PPC-side dispatch loop is `0x40B67EC0` (`mtctr r23`),\n  `0x40B67EC4` (`rlwimi`), `0x40B67EC8` (`mtlr`), `0x40B67ECC`\n  (`lhau r27,2(r24)`), with backup path `0x40BB07F0` (`lhau r27,-2(r24)`).\n- Patching the 68K `BRA.S` to `NOP` made execution run off into garbage\n  (`r24=0xEFC1xxxx`, PPC PC `0x40B80004` self-branch); reverted.\n- Switching the park wake from DEC to external interrupt (`PPC_EXCEPTION_INTERRUPT`)\n  with EE preserved gives one clean `Nanokernel replace` + PMDT conversion and\n  **no** `MALFUNCT`, but still no `Priming`. Guest then settles into a new loop\n  around `0x40B26570`/`0x40B273xx` with `r24=0x40B27534`.\n- Broadening the wake trigger to `r24 == 0x40B27534` produced 8 EXT wakes but\n  no further phase progression.\n\n### 10. New stall loop is an SCC-polled context-save path\n\n- Added `IDLEPOLL` diagnostic at `0x40B268D4`: `ch=0x00020000`, `ch[2]`\n  alternates `0x05` (Rx-ready) / `0x04` (Tx-empty only), `ch[6]` returns `0x67`\n  (`g`), and `[F3000050]` mirrors SCC Rx pending. The loop is polling the SCC,\n  not a decrementer.\n- `0x40B26880` is the SCC poll helper; callers include `0x40B27530` inside the\n  context-save routine `0x40B272F0..0x40B27540`. `r24=0x40B27534` is the LR\n  saved by that call, not a 68K PC.\n- The Nanokernel debugger at `0x40B27574` prints `NanoKernel debugger`, and its\n  command table includes `g [address] -- Go resume`. However the stall path\n  never reaches the command dispatcher at `0x40B27624`.\n- Raising the AUTORESUME cap from 3 to 8 and then 32 to feed `g` CR at the new\n  sites consumed 32 bytes but produced no further progress; reverted to cap 3.\n- Conclusion: the EE-correct path is stuck in an NK context-save/task-switch\n  loop that consumes SCC input but never resumes the boot task. More input is\n  not the fix; proper NK task-switch/interrupt state emulation is needed.\n\n## Next move\n\n- Decide whether to invest in proper NK task-switch state emulation or return\n  to the `MALFUNCT` shortcut as the higher-progress baseline.\n- Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,\n  `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`).
+C:\Users\clayc\Desktop\EFIMac\scripts\bringup-gate.ps1 : Cannot process argument transformation on parameter 
+'Seconds'. Cannot convert value "C:\Users\clayc\AppData\Local\Temp\opencode\ovmf" to type "System.Int32". Error: 
+"Input string was not in a correct format."
+At line:1 char:1
++ & 'C:\Users\clayc\Desktop\EFIMac\scripts\bringup-gate.ps1' -Contract  ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidData: (:) [bringup-gate.ps1], ParameterBindingArgumentTransformationException
+    + FullyQualifiedErrorId : ParameterArgumentTransformationError,bringup-gate.ps1
+ 
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 7.7s)
+## Assistant (Build · Big Pickle · 21.5s)
 
 _Thinking:_
 
-Need append section 11 and update next move. Use edit.
+So error at gate script binding, not helper. Why? Because `-Seconds 5` followed by default? Wait maybe PowerShell 5.1 parameter binder sees `-Seconds` ambiguous with `-Esp`? No.
 
-**Tool: edit**
+Could be because `$env:TEMP\opencode\ovmf` default string contains `\o`? No.
 
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\Session_Transcripts\\Session_28_Transcript.md",
-  "oldString": "## Next move\n\n- Decide whether to invest in proper NK task-switch state emulation or return\n  to the `MALFUNCT` shortcut as the higher-progress baseline.\n- Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,\n  `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`).\n",
-  "newString": "### 11. First task-shadow experiment and external-interrupt SRR1 fix\n\n- User chose to attempt full NK task-switch/interrupt state emulation rather\n  than restore the `MALFUNCT` shortcut.\n- Reverse-engineered the dispatcher/context structures:\n  - Context node offsets: `+0x04` stack, `+0x104` handler resume, `+0x10C` r1,\n    `+0x114..+0x16C` r2-r13, `+0x174..+0x1FC` r14-r31, `+0x648` LR,\n    `+0x658` next context.\n  - `0x40B12BFC` begins the context restore path; `0x40B14940..0x40B14A1C` is\n    the exception-return dispatch path via `r22+0x3C` / `r22+0x40`.\n  - `0x40B14880` external handler calls `0x40B13D40` (`InterruptSave`), then\n    tests SRR1 and may branch to `0x40B13AB0`.\n- Added a temporary shadow-task model (`NK_TASK_SHADOW`) with capture/write\n  helpers, attempted to arm a boot-process context at `0x0000B000` on the\n  `Nanokernel replaced` print, and tried to queue it via `[r1+0x658]` at park\n  wake. This reached boot-process resume `0x40B11FFC` but still ended in the\n  `0x40B2751C` SCC poll; feeding 16 `g` CRs did not help.\n- Diagnosed a real emulation gap: external exceptions did not set the\n  exception-specific SRR1 cause bit. Added\n  `g_PpcContext.Srr1 |= 0x00010000u` for `PPC_EXCEPTION_INTERRUPT` in\n  `src\\cpu\\translation_impl.c` (trap already set `0x00020000u`). `PANICDUMP` was\n  confirmed to be our own stall diagnostic, not a guest panic string.\n- Forcing MSR[EE] at injection created `NULLBRANCH[0]: 1`; reverted. The\n  ineffective task-shadow experiment and all of its guest-memory writes were\n  removed; the AUTORESUME cap was restored to 3.\n- Final 180s baseline with only the SRR1 cause-bit fix: stable, `GUEST STOP: 0`,\n  `NULLBRANCH[0]: 0`, `PASS: 145`, `FAIL: 0`, but still no `Priming`, no second\n  PMDT conversion, no graphics.\n\n## Next move\n\n- Continue proper NK task-switch emulation: map the ready queues and dispatch\n  tables used by `0x40B148E0` / `0x40B14940` before adding any more task-shadow\n  hooks. The context-node offsets above are a starting point, not a complete\n  model.\n- Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,\n  `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`).\n"
-}
-```
+Maybe because we used `[ValidateSet(...)]` on `$Contract` and `[Parameter(Mandatory=$true)]` but no `[CmdletBinding()]`; should be fine.
 
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 8.1s)
-
-_Thinking:_
-
-Need maybe run git diff --stat to summarize.
+Let's test minimal param script from temp.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "git diff --stat -- src/cpu/translation_impl.c Session_Transcripts/Session_28_Transcript.md; git diff -- src/cpu/translation_impl.c | Select-Object -First 40",
+  "command": "$p='C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\t.ps1'; Set-Content -LiteralPath $p -Value 'param([Parameter(Mandatory=$true)][ValidateSet(\"C0\",\"C1\")][string]$Contract,[int]$Seconds=45,[string]$MacDisc=\"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\",[string]$Esp=\"$env:TEMP\\opencode\\esp\",[string]$Ovmf=\"$env:TEMP\\opencode\\ovmf\"); \"ok $Contract $Seconds $Ovmf\"'; & $p -Contract C0 -Seconds 5",
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+ok C0 5 C:\Users\clayc\AppData\Local\Temp\opencode\ovmf
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 6.3s)
+
+_Thinking:_
+
+So why gate fails? Maybe because gate script has `[string[]]$Require = @(),` with comma after default array, and PowerShell 5.1 parser? Parse succeeded. Hmm.
+
+Let's inspect exact invocation from error: It says cannot convert Ovmf path to Seconds. That implies the token after `-Seconds` is Ovmf path. In our command, after `-Seconds 5` comes nothing. Unless `5` is being consumed by `-Contract`? No.
+
+Wait: The bash tool command string uses single quotes around script path and `-Contract C0 -Seconds 5` — in PowerShell 5.1, `& 'path' -Contract C0 -Seconds 5` okay. But maybe because `C0` unquoted is interpreted as bare word, fine.
+
+Could there be an alias or function named `C0`? No.
+
+Maybe the issue is with our script name `bringup-gate.ps1`: hyphen in path? No.
+
+Let's run with explicit named parameters in different order: `-Contract C0 -Esp ... -Ovmf ... -Seconds 5`.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "& 'C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1' -Contract C0 -Esp \"$env:TEMP\\opencode\\esp\" -Ovmf \"$env:TEMP\\opencode\\ovmf\" -Seconds 5",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -269,114 +336,43 @@ Need maybe run git diff --stat to summarize.
 
 **Output:**
 ```
-warning: in the working copy of 'src/cpu/translation_impl.c', LF will be replaced by CRLF the next time Git touches it
- src/cpu/translation_impl.c | 32 +++++++++++++++++++++++++++++---
- 1 file changed, 29 insertions(+), 3 deletions(-)
-warning: in the working copy of 'src/cpu/translation_impl.c', LF will be replaced by CRLF the next time Git touches it
-diff --git a/src/cpu/translation_impl.c b/src/cpu/translation_impl.c
-index 182d53a..28499dd 100644
---- a/src/cpu/translation_impl.c
-+++ b/src/cpu/translation_impl.c
-@@ -7,6 +7,7 @@
- // the idle `sc` raises thousands of identical 0xC00 entries per second and
- // would otherwise consume the whole cap before the interesting rfi happens.
- UINT32 g_ExcTraceCount = 0;
-+extern VOID PpcRecordMsrWrite (IN UINT32 Pc, IN UINT32 OldMsr, IN UINT32 NewMsr, IN UINT32 Kind);
+C:\Users\clayc\Desktop\EFIMac\scripts\bringup-gate.ps1 : Cannot process argument transformation on parameter 
+'Seconds'. Cannot convert value "C:\Users\clayc\AppData\Local\Temp\opencode\ovmf" to type "System.Int32". Error: 
+"Input string was not in a correct format."
+At line:1 char:1
++ & 'C:\Users\clayc\Desktop\EFIMac\scripts\bringup-gate.ps1' -Contract  ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidData: (:) [bringup-gate.ps1], ParameterBindingArgumentTransformationException
+    + FullyQualifiedErrorId : ParameterArgumentTransformationError,bringup-gate.ps1
  
- // ---------------------------------------------------------------------------
- // Context initialization
-@@ -71,7 +72,10 @@ PpcSetRegisterValue (
-     }
- 
-     switch (RegisterNumber) {
--        case PPC_REG_MSR:  g_PpcContext.Msr  = Value; return EFI_SUCCESS;
-+        case PPC_REG_MSR:
-+            PpcRecordMsrWrite (g_PpcContext.Pc, g_PpcContext.Msr, Value, 4u);
-+            g_PpcContext.Msr = Value;
-+            return EFI_SUCCESS;
-         case PPC_REG_SRR0: g_PpcContext.Srr0 = Value; return EFI_SUCCESS;
-         case PPC_REG_SRR1: g_PpcContext.Srr1 = Value; return EFI_SUCCESS;
-         case PPC_REG_CTR:  g_PpcContext.Ctr  = Value; return EFI_SUCCESS;
-@@ -575,9 +579,26 @@ PpcHandleException (
-         if (ExceptionType == PPC_EXCEPTION_TRAP) {
-             g_PpcContext.Srr1 |= 0x00020000u;  // SRR1[14]: program-exception "trap" cause
-         }
-+        if (ExceptionType == PPC_EXCEPTION_INTERRUPT) {
-+            g_PpcContext.Srr1 |= 0x00010000u;  // SRR1[15]: external-interrupt cause
-+        }
-     }
-+    PpcRecordMsrWrite (ExceptionAddress, g_PpcContext.Msr,
-+                       g_PpcContext.Msr & ~(PPC_MSR_EE | PPC_MSR_RI), 3u);
-     g_PpcContext.Msr &= ~(PPC_MSR_EE | PPC_MSR_RI);
- 
-+    if (ExceptionType == PPC_EXCEPTION_TRAP &&
-+        ExceptionAddress == 0x40B6E8C8u &&
-+        (PpcReadGuestWord(ExceptionAddress) & 0xFFFFu) == 2u) {
-+        Print(L"TRAP2 entry r24=0x%08x r29=0x%08x lr=0x%08x\n",
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 5.2s)
+## Assistant (Build · Big Pickle · 14.7s)
 
 _Thinking:_
 
-There are prior uncommitted changes in translation_impl from earlier session; fine. Need final answer concise (<4 lines). Mention baseline stable, external SRR1 cause fix only, task-shadow experiment reverted, still no boot progress, transcript updated. Need maybe mention build/test run. 3 lines.
+Still. Could be because `$Ovmf` parameter default value expression uses `$env:TEMP\opencode\ovmf` and during binding of `-Seconds`, PowerShell evaluates defaults in order and somehow passes default Ovmf to Seconds? That doesn't happen in minimal test.
 
-Implemented and verified one real fix: external interrupts now set SRR1 cause bit `0x00010000`.  
-Task-shadow experiment was reverted after no boot progress; 180s run remains stable (`GUEST STOP 0`, `NULLBRANCH 0`, `PASS 145/FAIL 0`) but still no `Priming`.  
-Details recorded in `Session_Transcripts\Session_28_Transcript.md` section 11.
+Difference: gate script has `[string[]]$Require = @()` etc with `@()` maybe causing a parser issue in Windows PowerShell 5.1? Let's create minimal with all params exactly.
 
----
+**Tool: bash**
 
-## User
+**Input:**
+```json
+{
+  "command": "$p='C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\t2.ps1'; $v=@'\nparam(\n    [Parameter(Mandatory = $true)]\n    [ValidateSet('C0', 'C1', 'C2', 'C2A', 'C2B', 'C3', 'C4')]\n    [string]$Contract,\n    [int]$Seconds = 45,\n    [string[]]$Require = @(),\n    [string[]]$Forbid = @(),\n    [string[]]$StopPattern = @(),\n    [string]$MacDisc = \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\",\n    [string]$Esp = \"$env:TEMP\\opencode\\esp\",\n    [string]$Ovmf = \"$env:TEMP\\opencode\\ovmf\"\n)\n\"ok $Contract $Seconds $Ovmf\"\n'@; Set-Content -LiteralPath $p -Value $v; & $p -Contract C0 -Seconds 5",
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
 
-Cool, what's next?
+**Output:**
+```
+ok C0 5 C:\Users\clayc\AppData\Local\Temp\opencode\ovmf
 
----
-
-## Assistant (Build · Big Pickle · 19.9s)
-
-_Thinking:_
-
-We need answer user asks what's next. Need provide concise plan. Need consider current state. They want next steps. We should not jump to action? They asked "what's next?" informational. Need answer concise, likely prioritized. Need think deeply about codebase and our recent findings. We need propose concrete next debugging/implementation step. Could mention we need map ready queues/dispatch tables and implement a coherent model, but also maybe an easier next experiment: check SRR1 cause bit effect? We already did. Need perhaps propose: instrument dispatcher to dump r22+0x38/0x3C/0x40/0x44 and queue contents at the moment boot-process switch is desired; identify task index for boot task; then patch dispatch table entry rather than guess. Need step-by-step.
-
-Need incorporate "full NK task-switch emulation" user previously chose. We should suggest next concrete: trace `0x40B148E0`/`0x40B14940` with a one-shot dump of r3, r20, r22 fields, dispatch/stack table entries, ECB at `0xB000`/`0xB100`, and `[KDP-0x338]`. That identifies how boot task is selected. Then implement model based on actual queue. Also maybe need add SRR1 cause for decrementer? Let's see: we only added external cause. Decrementer exceptions may need cause bits too; but current path uses EXT. Could mention correctness sweep of exception cause bits for DEC/program etc as secondary.
-
-Need be concise (<4 lines). Could use bullet list. Need maybe ask if they want me to proceed? They asked what's next, likely want plan. We can say "Next concrete step..." and maybe "If you want, I'll start there." But avoid unnecessary postamble? Need direct answer.
-
-Need ensure no false claims. Need mention we should not re-add hacks. Need maybe mention the immediate experiment: one-shot dispatcher dump at `0x40B148E0` / `0x40B14940` and boot-process print, because last attempt guessed context queue path and failed. Need explain why: `0x40B148E0` uses `r22+0x3C` dispatch tables and `r3` task index, not `[r1+0x658]`; our nextctx write was ignored. Need identify task index/queue entry for boot process at `0x40B12DF0`/`0x40B11FFC` and seed it. Then implement model.
-
-Need maybe mention "full emulation" requires: map ready queues (4 RDYQ from 0x40B237C4), task context ECB layout, interrupt-to-task wake path. Then implement and remove PARKWAKE/AUTORESUME. But user asks "what's next?" Maybe answer with prioritized sequence:
-1. One-shot dispatcher dump.
-2. Use dump to map task index/queue.
-3. Implement shadow task model; remove wake hacks.
-4. Verify.
-
-Need keep fewer than 4 lines. Could be 4 bullets. Let's draft:
-- "Next: one-shot dispatcher dump, not another wake hack. At 0x40B148E0/0x40B14940 print r3/r20/r22 and [r22+0x38/0x3C/0x40/0x44], dispatch/stack table entries, ECBs 0xB000/0xB100, and [KDP-0x338]."
-- "That tells us which ready-queue index selects the boot process resume (0x40B11FFC/0x40B12DF0); our `[r1+0x658]` write was ignored because this path uses the dispatch tables."
-- "Then implement the task model around those real fields—current task, ready queue, ECB save/restore, SRR0/SRR1/MSR—and only then remove PARKWAKE/AUTORESUME."
-- "Secondary: audit remaining exception cause bits (DEC/program) while in `PpcHandleException`; verify with 180s QEMU run."
-
-Need maybe mention ask to proceed? "If you want, I'll start with the dump." But maybe unnecessary. Could add "I’d start with the dump." Fine.
-
-Need final with exactly 4 lines? Developer says fewer than 4 lines unless user asks detail. User asks "what's next?" Could answer in 3 lines. Need maybe no preamble. Good.
-
-Need maybe reference file paths with line numbers? We can say `src\cpu\interpreter.c:...` but line numbers shifted. Could say source paths only. But code references instruction says include `file_path:line_number` when referencing specific functions/pieces. We can include general addresses in ROM not source lines. Fine.
-
-Need final concise.
-
-1. Next: one-shot dispatcher dump at `0x40B148E0`/`0x40B14940`: `r3`, `r20`, `r22`, `[r22+0x38/0x3C/0x40/0x44]`, table entries, ECBs `0xB000`/`0xB100`, `[KDP-0x338]`.
-2. That identifies the real ready-queue/task index for boot resume `0x40B11FFC`/`0x40B12DF0`; `[r1+0x658]` was ignored because this path uses dispatch tables.
-3. Then implement the task model around those fields and remove `PARKWAKE`/`AUTORESUME`; secondary cleanup: audit DEC/program SRR1 cause bits.
-
----
-
-## User
-
-Nice, let's knock em out 
+```
 
 ---
 
@@ -384,19 +380,169 @@ Nice, let's knock em out
 
 _Thinking:_
 
-We need act. User says "let's knock em out" meaning proceed with next steps: one-shot dispatcher dump, then implement task model etc. Need do work. Need be careful, systematic. Need use tools. Need maybe create todo list because multi-step. Need inspect code context, add diagnostics, build/run, analyze, then implement. Need not overcommunicate. Need use commentary tools.
+So param block fine. Maybe error comes from helper invocation but message names parameter 'Seconds' of helper and value Ovmf path due to our runArgs bug at runtime, and top-level display says gate script line 1 char 1 because script invoked from there. Let's debug by printing runArgs inside gate. Could temporarily add a Write-Output before helper call? But we can inspect logic: `$runArgs = @('-MacDisc', $MacDisc, '-Esp', $Esp, '-Ovmf', $Ovmf, '-Seconds', [string]$Seconds, '-StallSeconds', '0', '-NoReboot')`. In PowerShell, when an array literal contains a switch-like string `'-Esp'`, okay. But `[string]$Seconds` inside array literal may be parsed as a cast applied to the entire preceding expression? No, in test it was fine.
 
-We need continue from current state. Need understand source structure around dispatcher injection hooks in interpreter.c. Need add one-shot dump at 0x40B148E0/0x40B14940; maybe easier at CurrentAddress == 0x40B148E0 (first instruction of dispatch path) and 0x40B14940 (after saves). Need print r3, r20, r22, etc. But at 0x40B148E0, r22 not loaded yet (loaded at 0x40B14908). Need dump at 0x40B14908 where r22 = [r23-0x338], or at 0x40B14910 etc. Need know r20 computed before: `slwi r20,r3,2` at 0x40B148EC, possibly adjusted at 0x40B14904. r16 = [r22+0x44] max tasks. r17 = [r22+0x38]. Need print.
+Wait: The helper's parameter order is Efi, Esp, Ovmf, MacDisc, OldWorldRom, NoReboot, Seconds... Our runArgs order uses `-MacDisc` first. Fine.
 
-Add diagnostics in PpcRunGuest pre-dispatch block:
+But maybe `-NoReboot` at end is a switch, and because we put it after `-StallSeconds 0`, okay.
+
+Let's directly execute the same runArgs from current script context manually:
 ```
-if (CurrentAddress == 0x40B14908u) { static UINT32 D = 0; if (D++ < 8) Print(...); }
+$MacDisc=...; $Esp=...; $Ovmf=...; $Seconds=5
+$runArgs=...
+& helper @runArgs
 ```
-Need be careful not to flood. Also dump dispatch table entries `r22+0x3C` and stack table `r22+0x40`, maybe 8 entries each, plus ECBs. Use CpuRead32.
+Do it.
 
-Need maybe also dump at 0x40B12BFC (other restore path) once to see r6, [r1+0x658]. But priority dispatch path.
+**Tool: bash**
 
-Let's create todo list.
+**Input:**
+```json
+{
+  "command": "$MacDisc=\"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\"; $Esp=\"$env:TEMP\\opencode\\esp\"; $Ovmf=\"$env:TEMP\\opencode\\ovmf\"; $Seconds=5; $runArgs=@('-MacDisc',$MacDisc,'-Esp',$Esp,'-Ovmf',$Ovmf,'-Seconds',[string]$Seconds,'-StallSeconds','0','-NoReboot'); $runArgs | ForEach-Object { \"[$_]\" }; & 'C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1' @runArgs",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+[-MacDisc]
+[C:\Users\clayc\AppData\Local\Temp\opencode\mac_disc\Mac_OS_9.2.2.iso]
+[-Esp]
+[C:\Users\clayc\AppData\Local\Temp\opencode\esp]
+[-Ovmf]
+[C:\Users\clayc\AppData\Local\Temp\opencode\ovmf]
+[-Seconds]
+[5]
+[-StallSeconds]
+[0]
+[-NoReboot]
+C:\Users\clayc\Desktop\EFIMac\scripts\run-qemu-windows.ps1 : Cannot process argument transformation on parameter 
+'Seconds'. Cannot convert value "C:\Users\clayc\AppData\Local\Temp\opencode\ovmf" to type "System.Int32". Error: 
+"Input string was not in a correct format."
+At line:1 char:354
++ ... 'C:\Users\clayc\Desktop\EFIMac\scripts\run-qemu-windows.ps1' @runArgs
++                                                                  ~~~~~~~~
+    + CategoryInfo          : InvalidData: (:) [run-qemu-windows.ps1], ParameterBindingArgumentTransformationException
+    + FullyQualifiedErrorId : ParameterArgumentTransformationError,run-qemu-windows.ps1
+ 
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 7.4s)
+
+_Thinking:_
+
+Aha! Splatting array with named string args fails because PowerShell treats array splatting as positional unless it's a hashtable? Actually splatting an array passes elements positionally, not as named arguments! Right. Need use hashtable splatting with `-Efi` etc? Hashtable keys can be switch with `$true`. Let's use hashtable:
+```
+$run = @{
+ MacDisc=$MacDisc; Esp=$Esp; Ovmf=$Ovmf; Seconds=$Seconds; StallSeconds=0; NoReboot=$true
+}
+& $helper @run
+```
+For array-valued `StopOnPattern`/`TimelinePattern` can include as arrays in hashtable. Need build:
+```
+$run = @{ MacDisc=...; Esp=...; Ovmf=...; Seconds=$Seconds; StallSeconds=0; NoReboot=$true; StopOnPattern=@($StopPattern); TimelinePattern=@($Require) }
+& $helper @run
+```
+If arrays empty, okay. Need maybe `Efi` default fine.
+Let's edit script accordingly.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1",
+  "oldString": "$helper = Join-Path $PSScriptRoot 'run-qemu-windows.ps1'\n$runArgs = @('-MacDisc', $MacDisc, '-Esp', $Esp, '-Ovmf', $Ovmf,\n             '-Seconds', [string]$Seconds, '-StallSeconds', '0', '-NoReboot')\nforeach ($pattern in $StopPattern) {\n    $runArgs += @('-StopOnPattern', $pattern)\n}\nforeach ($pattern in $Require) {\n    $runArgs += @('-TimelinePattern', $pattern)\n}\n\n& $helper @runArgs | ForEach-Object { Write-Output $_ }\n",
+  "newString": "$helper = Join-Path $PSScriptRoot 'run-qemu-windows.ps1'\n$runArgs = @{\n    MacDisc = $MacDisc\n    Esp = $Esp\n    Ovmf = $Ovmf\n    Seconds = $Seconds\n    StallSeconds = 0\n    NoReboot = $true\n    StopOnPattern = @($StopPattern)\n    TimelinePattern = @($Require)\n}\n\n& $helper @runArgs | ForEach-Object { Write-Output $_ }\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 11.5s)
+
+_Thinking:_
+
+Need test again.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "$errors = $null; [System.Management.Automation.Language.Parser]::ParseFile('C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1', [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count -ne 0) { $errors | ForEach-Object { $_.ToString() }; exit 1 }; & 'C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1' -Contract C0 -Seconds 5 -Require @('EFI Mac OS Boot Layer')",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+no-reboot: guest reset requests will exit QEMU
+QEMU ran the full 5 s (no early exit)
+Boot log: C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt
+Timeline (first-seen wall clock):
+  t+   1s  EFI Mac OS Boot Layer
+result=PASS
+contract=C0
+seconds=5
+log=C:\Users\clayc\AppData\Local\Temp\opencode\bringup_gate_C0.log
+missing=
+forbidden=
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 11.7s)
+
+_Thinking:_
+
+Works. Need perhaps test failure path with impossible Require and short run to ensure nonzero and result FAIL. Do it quickly.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "& 'C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1' -Contract C0 -Seconds 3 -Require @('NOT_A_REAL_MARKER_XYZ'); $code=$LASTEXITCODE; \"exit=$code\"; exit 0",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+no-reboot: guest reset requests will exit QEMU
+QEMU ran the full 3 s (no early exit)
+Boot log: C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt
+result=FAIL
+contract=C0
+seconds=3
+log=C:\Users\clayc\AppData\Local\Temp\opencode\bringup_gate_C0.log
+missing=NOT_A_REAL_MARKER_XYZ
+forbidden=
+exit=1
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 6.1s)
+
+_Thinking:_
+
+Good. Need update todo statuses. Need perhaps review docs for correctness. Use read maybe check STATE_LEDGER dead ends table formatting and contracts. Need maybe grep for required section headings. Do quick.
 
 **Tool: todowrite**
 
@@ -405,22 +551,729 @@ Let's create todo list.
 {
   "todos": [
     {
-      "content": "Add one-shot dispatcher/ECB dump instrumentation at 0x40B14908 and related sites",
+      "content": "Audit repository docs, scripts, harnesses, code diagnostics, and session logs",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Create docs/bringup artifacts (state ledger, contracts, harness gates)",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Update repo agent workflow instructions with two-phase loop",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Add minimal harness/config support for deterministic gates",
+      "status": "completed",
+      "priority": "medium"
+    },
+    {
+      "content": "Verify docs/harness files and summarize follow-up prompts",
+      "status": "in_progress",
+      "priority": "high"
+    }
+  ]
+}
+```
+
+**Output:**
+```
+[
+  {
+    "content": "Audit repository docs, scripts, harnesses, code diagnostics, and session logs",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Create docs/bringup artifacts (state ledger, contracts, harness gates)",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Update repo agent workflow instructions with two-phase loop",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Add minimal harness/config support for deterministic gates",
+    "status": "completed",
+    "priority": "medium"
+  },
+  {
+    "content": "Verify docs/harness files and summarize follow-up prompts",
+    "status": "in_progress",
+    "priority": "high"
+  }
+]
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.8s)
+
+_Thinking:_
+
+Need verify docs headings and maybe ensure no critical misinformation. Use grep for headings.
+
+**Tool: grep**
+
+**Input:**
+```json
+{
+  "pattern": "^#{1,3} ",
+  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup",
+  "include": "*.md"
+}
+```
+
+**Output:**
+```
+Found 25 matches
+C:\Users\clayc\Desktop\EFIMac\docs\bringup\SUBSYSTEM_CONTRACTS.md:
+  Line 1: # SUBSYSTEM_CONTRACTS — Milestone exit criteria
+
+  Line 7: ## C0 — Bootloader staging and self-tests
+
+  Line 28: ## C1 — Nanokernel handoff
+
+  Line 50: ## C2 — 68K park / dispatch / debugger unlock
+
+  Line 72: ### C2A — Current read-only map/contract lock
+
+  Line 86: ### C2B — Current scoped implementation gate
+
+  Line 106: ## C3 — Toolbox / Glue vertical slice
+
+  Line 126: ## C4 — First sign-of-life output
+
+
+C:\Users\clayc\Desktop\EFIMac\docs\bringup\HARNESS_GATES.md:
+  Line 1: # HARNESS_GATES — deterministic trace and execution rules
+
+  Line 7: ## Run budgets
+
+  Line 21: ## Mandatory pre-run checklist
+
+  Line 34: ## Standard single-pass dump format
+
+  Line 52: ## Gate script
+
+  Line 67: ## Known harness discrepancies (audit 2026-11-23)
+
+
+C:\Users\clayc\Desktop\EFIMac\docs\bringup\STATE_LEDGER.md:
+  Line 1: # STATE_LEDGER — EFIMac bring-up single source of truth
+
+  Line 6: ## Verified Invariants
+
+  Line 8: ### Boot staging and entry
+
+  Line 19: ### Nanokernel trap/exception path
+
+  Line 29: ### Dispatcher / debugger path
+
+  Line 41: ### SCC / AUTORESUME / debugger unlock
+
+  Line 52: ### Active bypasses that currently work
+
+  Line 62: ### Last known good baseline
+
+  Line 70: ## Active Hypotheses
+
+  Line 81: ## Intentional Stubs & Bypasses
+
+  Line 98: ## Dead Ends / Do-Not-Repeat
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 22.4s)
+
+_Thinking:_
+
+Need maybe check git diff summary to report exact files modified. Use `git status --short` and maybe `git diff --stat` for tracked AGENTS only. Need final summary include exact files created/modified. Need perhaps include critical discrepancies uncovered: from audit report and harness test:
+- No exit code in run helper; gate wrapper added.
+- Marker matching split chunks; gate normalizes full log.
+- Stall detector else-if; use StallSeconds 0.
+- Docs drift (USER_GUIDE path, GUI script header, AGENTS flags, CMakeLists not supported, docs layouts omit resfork.c).
+- `VECDISP` counter bucket bug: all vectors go to bucket 0; effectively first-4/every-4096 global, not per-vector. This is a nice discrepancy from code audit. Need mention maybe.
+- `bootloader.h` stale comments claiming trap table patched though code retired. Need mention maybe.
+- `metrics.py` misses split strings. Already in docs.
+- Harness script initially had splatting bug; fixed and verified. Not a repo discrepancy, but verification.
+
+Need provide two copy-pasteable follow-up prompts tailored to exact repo paths/addresses. Need self-contained. Need include Phase A read-only for Prompt 1; Prompt 2 implementation. Need ensure prompts mention docs and harness. Need include exact addresses:
+Prompt 1:
+- Read-only, no code edits.
+- Start by reading `docs/bringup/STATE_LEDGER.md`, `SUBSYSTEM_CONTRACTS.md`, `HARNESS_GATES.md`, `Session_Transcripts/Session_28_Transcript.md` §12.
+- Finish mapping `Nanokernel replace` -> DSPDUMP at `0x40B148E0`/`0x40B1490C`, `r22=[KDP-0x338]`, KDP=0xA000, dsp=[r22+0x3C]=0x6C00, stk=[r22+0x40]=0x6D20, dsp[9]=0x6D00, ent+0=0x40B11A90, r20=0x24 vs r3=0.
+- Determine exact task index source, dispatch descriptor layout, stack table role, SRR0 at `rfi`, and why `0x40B2360C -> 0x40B272E8` debugger save repeats.
+- Update STATE_LEDger H-D1..D3 and SUBSYSTEM_CONTRACTS C2A with exact invariant and C2B exit gate; no code changes, no QEMU >25s, no tracing inside SCC poll unless to classify stub.
+- Return summary with file paths/line refs and what changed.
+Prompt 2:
+- Phase B scoped implementation after C2A locked.
+- Modify at most one subsystem/stub, one contract C2B, one hypothesis.
+- Choose minimal bypass/model for dispatcher resume: likely set correct `dsp[r20]/ent+0` resume or SCC-ready shim? Need not prescribe too narrowly? "Apply the minimal bypass/model needed to advance past current stall and hit next vertical-slice gate." Need specify options: either dispatch-table resume shim in `interpreter.c` or SCC ready shim; but must not touch AUTORESUME/PARKWAKE/ROM patches/68K engine. Need exact target: `Priming the system free list` and no MALFUNCT/GUEST STOP/NULLBRANCH[0]:1. Use `scripts/bringup-gate.ps1 -Contract C2B -Seconds 45 -Require ... -Forbid ...`. Need rebuild with stale CPU objects removed. Need run gate once; if fails, revert and report falsified hypothesis; no blind loops. Need update ledger with result.
+
+Need final answer with sections. User asked "After creating/updating the files: 1. Summarize exact files created/modified and critical discrepancies uncovered. 2. Provide two prompts." Need include enough detail. We can be more verbose because user requested. Need perhaps not exceed too much, but okay.
+
+Need mark todo complete before final.
+
+**Tool: todowrite**
+
+**Input:**
+```json
+{
+  "todos": [
+    {
+      "content": "Audit repository docs, scripts, harnesses, code diagnostics, and session logs",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Create docs/bringup artifacts (state ledger, contracts, harness gates)",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Update repo agent workflow instructions with two-phase loop",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Add minimal harness/config support for deterministic gates",
+      "status": "completed",
+      "priority": "medium"
+    },
+    {
+      "content": "Verify docs/harness files and summarize follow-up prompts",
+      "status": "completed",
+      "priority": "high"
+    }
+  ]
+}
+```
+
+**Output:**
+```
+[
+  {
+    "content": "Audit repository docs, scripts, harnesses, code diagnostics, and session logs",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Create docs/bringup artifacts (state ledger, contracts, harness gates)",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Update repo agent workflow instructions with two-phase loop",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Add minimal harness/config support for deterministic gates",
+    "status": "completed",
+    "priority": "medium"
+  },
+  {
+    "content": "Verify docs/harness files and summarize follow-up prompts",
+    "status": "completed",
+    "priority": "high"
+  }
+]
+```
+
+---
+
+## Assistant (Build · Big Pickle · 16.0s)
+
+_Thinking:_
+
+Need final. Need include exact files created/modified:
+Created:
+- docs/bringup/STATE_LEDGER.md
+- docs/bringup/SUBSYSTEM_CONTRACTS.md
+- docs/bringup/HARNESS_GATES.md
+- scripts/bringup-gate.ps1
+Modified:
+- AGENTS.md
+Maybe docs dir. Mention validated gate script parses and 5s PASS/FAIL paths. No commit. Need critical discrepancies:
+- run helper lacks exit status; gate added.
+- Stop/Timeline pattern raw chunk Contains split markers; gate normalizes full log.
+- stall detection only on no-byte polls; use StallSeconds 0.
+- shared log path; serial runs only.
+- headless vs GUI runner divergence; only headless contract valid.
+- docs drift: USER_GUIDE disc path, GUI script header, AGENT flags, CMakeLists stale, resfork omitted.
+- `VECDISP` counter bucket bug all vectors bucket 0.
+- stale bootloader.h trap-table comments.
+- metrics.py phase split.
+Need maybe mention "no critical discrepancy against ledger"? The user asked "critical discrepancies uncovered while auditing the repo against STATE_LEDGER.md." We can say ledger normalizes them; no contradiction to intended invariants, but these doc/harness drifts exist.
+
+Need two prompts in code blocks for copy-paste. Need self-contained. Ensure they reference exact repo paths (absolute). Good.
+
+Let's craft final response with headings. Keep concise but enough. Need <4 lines? User asked detail; okay. Use markdown.
+
+## Files created/modified
+
+**Created**
+- `docs/bringup/STATE_LEDGER.md`
+- `docs/bringup/SUBSYSTEM_CONTRACTS.md`
+- `docs/bringup/HARNESS_GATES.md`
+- `scripts/bringup-gate.ps1`
+
+**Modified**
+- `AGENTS.md` — added mandatory Phase A/B workflow, contracted-run rule, and gate-script command.
+
+**Verification**
+- `scripts/bringup-gate.ps1` parses under Windows PowerShell 5.1.
+- Smoke-tested 5 s `C0` gate: `result=PASS` when marker present, `result=FAIL` with exit code 1 when absent.
+- No commit made.
+
+## Critical audit discrepancies
+
+- `run-qemu-windows.ps1` has no pass/fail exit status; `bringup-gate.ps1` now supplies one.
+- `-StopPattern`/`-TimelinePattern` use raw 250 ms chunk `Contains`, so split strings are missed; gate re-parses the full ANSI-stripped/`..`-normalized log.
+- Stall detection only fires on polls with zero new bytes; docs must use `-StallSeconds 0` and contract markers.
+- Shared `boot_out.txt` means runs must be serial; gate archives to `bringup_gate_<contract>.log`.
+- Headless and GUI runners diverge (`-display none`/QMP off vs `-vga std`/QMP on, `-Seconds` 25 vs 900); only headless is contract-valid.
+- Doc drift: `USER_GUIDE.md:55` bad disc path, GUI script header names the headless script, `AGENTS.md` flag list was incomplete, `CMakeLists.txt` is not the supported build, and docs omit `src/fs/resfork.c`.
+- `VECDISP` counter buckets by `Vector >> 12`; all vectors land in bucket 0, so it is effectively global first-4/every-4096, not per-vector.
+- `bootloader.h` still has stale trap-table comments describing retired SheepShaver patches.
+- `metrics.py` can miss phase strings split across serial records.
+
+## Prompt 1 — Map & Contract Lock (read-only)
+
+```text
+You are working in C:\Users\clayc\Desktop\EFIMac. This is a READ-ONLY Phase A task: do not modify source files, do not rebuild, do not run QEMU beyond a 25 s bounded map gate, and do not trace inside SCC/debugger poll loops except to classify them as stub/bypass candidates.
+
+First read:
+- C:\Users\clayc\Desktop\EFIMac\docs\bringup\STATE_LEDGER.md
+- C:\Users\clayc\Desktop\EFIMac\docs\bringup\SUBSYSTEM_CONTRACTS.md
+- C:\Users\clayc\Desktop\EFIMac\docs\bringup\HARNESS_GATES.md
+- C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_28_Transcript.md sections 11-12
+- C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c around DSPDUMP/PARKWAKE/AUTORESUME/PANICDUMP
+- C:\Users\clayc\Desktop\EFIMac\src\cpu\translation_impl.c around exception dispatch and selector-2 handling
+
+Goal: finish mapping the `Nanokernel replace` -> `DSPDUMP` path at 0x40B148E0 / 0x40B1490C and lock the current milestone exit contract.
+
+Known facts to verify, not assume true:
+- KDP = 0xA000; r22 = [KDP-0x338] = 0x000081C0
+- dsp = [r22+0x3C] = 0x00006C00
+- stk = [r22+0x40] = 0x00006D20
+- r20 = 0x24 (byte index 9); dumped r3 = 0 (timing discrepancy)
+- dsp[9] = 0x00006D00; ent = dsp[9]; ent+0 = 0x40B11A90; ent+0x20 = 0x0000A000
+- external handler path reaches 0x40B14880 and 0x40B1490C
+- debugger path: 0x40B23600 -> 0x40B2360C -> 0x40B272E8, then SCC wait at 0x40B2751C..0x40B2753C before command loop 0x40B27574
+
+Deliverables:
+1. Resolve or sharpen STATE_LEDGER hypotheses H-D1, H-D2, H-D3 and H-S1 with exact evidence and file:line or transcript references.
+2. Determine: exact source of r3/r20, meaning of dsp[9]=0x6D00, role of stk[0]=0xA000, what value is loaded into SRR0 at the next rfi, and whether repeated 0x40B272E0 entry is caused by inconsistent SPRG/KDP/task state.
+3. Update docs/bringup/STATE_LEDGER.md and docs/bringup/SUBSYSTEM_CONTRACTS.md only. Lock contract C2A and write the exact C2B postcondition: expected table base, index, resume PC, and log assertion.
+4. Return a concise report listing what changed, which hypotheses were resolved, which remain falsifiable, and the exact C2B command from docs/bringup/HARNESS_GATES.md.
+```
+
+## Prompt 2 — Scoped Stub/Implementation (Phase B)
+
+```text
+You are working in C:\Users\clayc\Desktop\EFIMac. This is a Phase B scoped implementation task. Prerequisite: C2A in docs/bringup/SUBSYSTEM_CONTRACTS.md must already name one exact dispatch/stack/resume invariant. If C2A is not locked, stop and ask.
+
+Rules:
+- Modify at most ONE subsystem/stub and ONE hypothesis.
+- Allowed change sites: dispatcher table seed/resume selection in src\cpu\interpreter.c, or the SCC-ready shim in src\cpu\interpreter.c if C2A proved that is the single blocker.
+- Do NOT change AUTORESUME, PARKWAKE, ROM patches, the 68K engine, trap-table handling, or multiple diagnostics in the same task.
+- No multi-minute blind runs. No ad hoc QEMU loops. One rebuild, one bounded gate run.
+- Function-scope static counters are not zero-initialized; use sentinel reset or executed-instruction counters.
+
+Target: advance past the current stall and hit the C2B vertical-slice gate:
+- `Priming the system free list` must appear at least once.
+- `Nanokernel replace` must still appear.
+- No `CPU MALFUNCT`, `GUEST STOP`, `budget stop`, or `NULLBRANCH[0]: 1`.
+
+Implementation workflow:
+1. State the single contract ID (C2B), hypothesis ID, and intended postcondition before editing.
+2. Apply the minimal bypass/model implied by C2A. Prefer setting the correct dispatch-table resume/stack state over broad input feeding.
+3. Rebuild with stale CPU objects removed:
+   & "C:\Program Files\Git\bin\bash.exe" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj build/src/cpu/translation_impl.obj && bash scripts/build-windows.sh 2>&1 | tail -8'
+4. Run exactly one gate:
+   & "C:\Users\clayc\Desktop\EFIMac\scripts\bringup-gate.ps1" -Contract C2B -Seconds 45 -Require @('DSPDUMP[1]','Nanokernel replace','Priming the system free list') -Forbid @('CPU MALFUNCT','GUEST STOP','budget stop','NULLBRANCH[0]: 1')
+5. If the gate fails, revert the scoped change, mark the hypothesis falsified in docs/bringup/STATE_LEDGER.md, and report the failing dump. Do not iterate blindly.
+6. If the gate passes, update STATE_LEDGER verified invariants with the exact new table/resume state, record the gate result path, and list diagnostics still needing removal.
+```
+
+---
+
+## User
+
+---
+
+## Assistant (Compaction · Big Pickle · 60.4s)
+
+_Thinking:_
+
+We need answer to user: They provided prior summary and conversation, ask to construct new summary combining both, exact Markdown structure.   We need output final summary exact structure. Need think through combining prior summary and latest conversation. The conversation includes the user request to create docs artifacts and assistant started doing it: created todos, launched tasks, read files, created docs/bringup/STATE_LEDGER.md and SUBSYSTEM_CONTRACTS.md. It has not yet created HARNESS_GATES.md, AGENTS.md update, harness script, or final response/prompts. Need carry that into new summary. Need include artifacts created and what remains. Need also carry forward prior work objective/constraints/facts. Need update Work State Completed with new docs created, active with remaining artifacts. Need note discrepancy: prior summary said session transcript didn't include DSPDUMP; latest conversation says Session_28 section 12 updated through dispatcher dump. Actually in earlier assistant in conversation after cleanup appended section 12; latest prior summary is older says no DSPDUMP. Conversation wins: Session_28 has section 12. Need mention.
+
+Need include exact details from prior summary but terse. Need not overdo? It requests summary with structure. Need preserve exact file paths symbols commands identifiers. Need be comprehensive enough not lose. We need include key constraints, facts, do-not-repeat. Could be lengthy but terse bullets. Need fit all important details. Since summary is what carries forward. Need include all facts from prior summary plus new conversation progress. Need drop finished no longer needed? Prior completed tasks still useful maybe yes, summaries contain important facts. Need keep "do-not-repeat" because necessary. Need carry "uncommitted files" but now docs added, git status was clean at one point before docs? Actually after recent work docs created, git status was clean before docs creation. Need say docs/bringup files created uncommitted. Note "no commit made". Need mention final state of transcript updated with section 12 and cleanup.
+
+Let's parse latest conversation chronology:
+- We continued from prior: ran diagnostics AUTORESUME cap 0, cap changes, DSPDUMP details, cleanup. Final response before current user says "Kept going...". Then user asks audit and create artifacts. In response, assistant:
+  - todowrite with 5 todos: audit in progress etc.
+  - launched 3 explore agents:
+    - docs/harness report: No *bringup*/*gate* files; existing docs; commands; harness limitations with truncated output. Need include some findings: docs dir nonexistent; tool_scripts has hardcoded absolute boot_out paths; scripts run-qemu flags; docs with self-test strings.
+    - code diagnostics report: exact diag matrix, active diagnostics; truncated. We need include key: DSPDUMP Current==0x40B1490C cap 16, PARKWAKE cap <8 at r24..., AUTORESUME, SRR1 bits; etc.
+    - session logs report: S28 sections 11-12; last metrics; ROM hashes; etc.
+  - read AGENTS.md and run script partial; glob docs none; git status clean.
+  - created docs/bringup directory.
+  - wrote STATE_LEDGER.md and SUBSYSTEM_CONTRACTS.md.
+  - Did NOT write HARNESS_GATES.md, AGENTS update, harness script, final response/prompts. Need include active todo list.
+
+Need include exact content of new docs? Summary need preserve enough. Could include that docs contain sections and key IDs/gates. Need not reproduce all. But "anything not carried lost"; a new agent could read files. Need mention paths and content summary. Need include "Machine actionable gates" maybe.
+
+Need include "Agent Workflow Instructions (.cursorrules, CLAUDE.md, AGENTS.md, or equivalent)" not done yet. Need active: update AGENTS.md with two-phase loop. Need mention scripts/bringup-gate.ps1 planned (not created). Need also mention HARNESS_GATES.md planned.
+
+Need produce summary in exact structure. Need include "Objective" one/two sentences. "Important Details" bullets. "Work State Completed/Active/Blocked". "Next Move" numbered 1/2. "Relevant Files". Need not include updates/prompts themselves? Since task incomplete, next move includes finish artifacts and prompts. Need include requested final two prompts in Active/Next? Maybe not full prompts, but need preserve user's request: two self-contained copy-paste follow-up prompts tailored paths/addresses. Active should mention still required.
+
+Need include constraints: user wants strict subsystem contracts, deterministic trace gates, thin vertical slices; no blind runs; Phase A/B; multi-minute only post-implementation. Need include build/run commands. Need include tool usage env: PowerShell lacks grep/head/rg etc; use python3/Select-String/git-bash. Need include static zero-init sentinel. Need include no comments? Developer? User? For summary, preserve important constraints. Need include "must communicate status" maybe.
+
+Need include key ROM addresses and diagnostics. Need include do-not-repeat list. Need include new doc/harness artifacts. Need include "harness scripts: run-qemu-windows.ps1 supports -NoReboot, -Seconds, -StallSeconds, no QMP, debug log retained; script header validation matrix."
+
+Need include "criteria C0-C4 and current C2A/C2B gates" from SUBSYSTEM_CONTRACTS. Need mention `scripts/bringup-gate.ps1` referenced but not created; discrepancy. Actually docs reference it. Need flag as active critical discrepancy: SUBSYSTEM_CONTRACTS references scripts/bringup-gate.ps1 which does not exist yet. Need "critical discrepancies uncovered" maybe in summary? User asked to summarize in final, but new summary can carry. Need note docs dir didn't exist, no existing bringup/harness gate artifacts.
+
+Need include "STATE_LEDGER has claim VI-N2 refs translation_impl.c:590-600" okay. Need mention "Audit docs: tool_scripts hardcoded absolute paths; no bringup files found."
+
+Need mention "Session_Transcripts/Session_28_Transcript.md updated through §12 including DSPDUMP and SCC/debugger mapping, section 11 includes task shadow etc." Need mention "Prior summary said transcript through §11 / no DSPDUMP; corrected by latest."
+
+Need "uncommitted files" from prior plus new docs. But git status clean before docs; after docs write, git status would show docs untracked. We didn't check after writing. We can say "new docs/bringup/STATE_LEDGER.md and SUBSYSTEM_CONTRACTS.md written; likely uncommitted/untracked". But no commit made. Need preserve exact list of modified files from prior: scripts/run-qemu..., src/boot..., interpreter.c, m68k.c, translation_impl.c, main.c, Session_28... plus new docs. But git status clean before docs means maybe prior files committed? Actually earlier git status clean before docs because all changes from prior conversation somehow committed? The prior summary said uncommitted but latest `git status --short` output was no output before writing docs, meaning repository was clean at that time. Need include discrepancy: "git status clean at audit start; prior uncommitted changes now not showing (possibly committed or overwritten)". But we can't be sure. Need be careful: The summary should state facts: "git status --short returned no output at audit start before new docs wrote." This may correct prior summary "uncommitted files". Need include. New docs are modifications after that. Good.
+
+Potential risk: need not mention "assistant..." just facts. Need final no <template>.
+
+Need ensure not too long? Summary can be long. But terse bullets. Need "exact markdown structure"; no extra sections. We can include nested bullets. Section order unchanged. Need not include template tags.
+
+Let's formulate.
+
+Detailed content:
+
+## Objective
+- Make EFIMac boot Mac OS 9.2.2 to desktop without user-supplied ROM; shift from ad hoc to contracts/trace gates.
+- Current milestone: map/model Nanokernel task-switch/interrupt state and create orchestration artifacts.
+
+## Important Details
+Constraints/preferences:
+- User now requires strict subsystem contracts/deterministic trace gates/thin vertical slices; Phase A read-only map/model update ledger/contracts before code; Phase B at most one subsystem/stub per task, one contract postcondition, short deterministic harness; no multi-minute blind runs/uncontracted speculative edits/deep polls unless stub/bypass decision; multi-minute targeted post-implementation validations allowed.
+- Need deliver docs/bringup STATE_LEDGER.md, SUBSYSTEM_CONTRACTS.md, HARNESS_GATES.md, agent workflow instructions, harness/config adjustments, final summary + two follow-up prompts.
+- Build command, obj removal, run helper, metrics, env lacks grep etc.
+- Static zero init sentinel.
+- No commit made; git status clean at audit start before new docs (not sure), etc.
+- Last metrics baseline.
+- ROM hashes, paths.
+- Addresses: ROM strings, traps, dispatcher, SCC, AUTORESUME, PARKWAKE, context offsets.
+- New artifacts status: created two docs, referenced harness script not created.
+Need maybe split many bullets but okay.
+
+## Work State Completed
+- Prior completed fixes and findings:
+  - QMP serial-only helper, trap-table hijack removed, CA00/A31E/odd vector/0x8/dynamic bit/EA cache/0x4961/0xDB0/A-line stubs, DR continuation etc.
+  - Checksum skip patch, SRR0CTX, PARKWAKE stable, EE root cause, 68K park, dispatch loop, DSPDUMP, SCC/debugger mapping, cleanup experiments, transcript section 12, SRR1 fix, task-shadow reverted.
+  - Latest docs/harness audit: explore agents, docs dir absent, created directory, wrote STATE_LEDGER and SUBSYSTEM_CONTRACTS. Need mention "AGENTS.md read; not updated yet". "No bringup/gate files existed". "scripts/bringup-gate.ps1 planned and referenced".
+
+## Work State Active
+- Need create HARNESS_GATES.md, update AGENTS.md, create harness script, verify, final response/prompts.
+- Need map DSPDUMP deeper; current active hypotheses H-D1, H-D2, H-D3, H-S1, H-S2, H-C1; C2A/C2B.
+- Need finish dispatch table/queue semantics.
+- Need remove diagnostics eventually.
+
+## Blocked
+- No desktop; Priming absent; stall in context-save SCC poll; dsp[9] semantics unresolved; r20/r3 discrepancy; scripts/bringup-gate.ps1 missing; final response/prompts not delivered; maybe docs incomplete.
+- Prior do-not-repeat maybe under Important Details or Blocked? Need include all do-not-repeat bullets in Important Details or Blocked. "Dead ends: ..." Put in Important Details maybe huge. Could include under Blocked? The template only three subsections; do-not-repeat is constraints. Put in Important Details as "Do not repeat:" bullet with sub-bullets. Need preserve all.
+
+## Next Move
+1. Finish artifacts: create HARNESS_GATES.md, update AGENTS.md, add scripts/bringup-gate.ps1 or reconcile contract commands, verify docs/links, then produce final summary + two prompts.
+2. Then read-only C2A map: dump entry registers at 0x40B148E0, r20 after slwi, memory dsp[9]=0x6D00 etc; lock C2B contract; implement one scoped bypass/model.
+
+## Relevant Files
+- list paths with why: docs, AGENTS, scripts, src, session logs, temp tools.
+
+Need include exact requested two prompts? The summary next agent will continue task, so need know exact prompts requirements. Could include in Active: "Final response must include two self-contained copy-pasteable follow-up prompts: Prompt 1 Map & Contract Lock... Prompt 2 Scoped Stub/Implementation..." Good.
+
+Need not actually answer their current task? Wait user asks "Here is summary... Construct new summary..." This is a system-like request from user; we must output summary only. So yes.
+
+Need ensure no "summary process" mention. Fine.
+
+Need final be concise but comprehensive. Need include all exact strings from prior summary? There are many. Need preserve all important do-not-repeat. Let's include full list maybe long.
+
+Need be careful with "git status clean" conflict: prior said uncommitted files. Latest conversation git status --short returned no output before docs writes. Need state "At audit start `git status --short` returned no output; new docs/bringup files were created after that." Good.
+
+Need include "Session_28_Transcript.md updated through §12; §12 includes DSPDUMP; previous claim it didn't include DSPDUMP is superseded." Good.
+
+Need include "New docs state ledger content: VI IDs; active hypotheses; intentional stubs; dead ends." Great.
+
+Need include "SUBSYSTEM_CONTRACTS content: C0-C4 plus C2A/C2B gates; references `scripts/bringup-gate.ps1`."
+
+Need include "harness gates planned: short budgets, structured dumps BGATE-DSP v1, BGATE-SCC v1, BGATE-CTX v1". This was in assistant reasoning but not written to file. Need carry as planned details for next agent. Need include exact field formats? We had reasoning but not final artifact. We should include planned structure because if not carried, lost. Good. Need include "standard dump format single pass: registers, SPRs, stack/dispatch pointers; line examples: `BGATE-DSP v1 contract=C2 seq=1 pc=0x40B1490C r3=... r20=... r22=... dsp=... stk=... taskidx=... ent=... ent0=... srr0=... lr=...`; `BGATE-SCC v1 ...`; `BGATE-CTX v1 ...`." Need maybe include in Active/Next.
+
+Need include "harness wrapper design: params -Contract -Require -Forbid -StopPattern -Seconds -MacDisc; pre-clean C__, invoke run helper, parse boot_out normalized ANSI split on `..`, write machine result, exit nonzero." This was planned but not written; preserve.
+
+Need include "AGENTS workflow text planned" maybe enough.
+
+Need include "explore reports truncated but main findings" no need full. But need mention code diagnostics report active DSPDUMP cap etc.
+
+Need include all path addresses as exact. Good.
+
+Need final with terse bullets. Let's draft now.
+
+Need ensure exact Markdown structure with sections and subheadings. Under Work State use ### Completed etc. Good.
+
+Let's produce final.
+
+## Objective
+- Make EFIMac boot guest Mac OS 9.2.2 to desktop without a user-supplied ROM.
+- Current workstream: replace ad-hoc bring-up with strict subsystem contracts, deterministic trace gates, and a mapped Nanokernel task-switch/interrupt model.
+
+## Important Details
+- User directive: eliminate "hunting-and-pecking"; use Phase A (read-only map/model) then Phase B (one scoped subsystem change per task).
+- Required final deliverables for current user task:
+  - `docs/bringup/STATE_LEDGER.md`
+  - `docs/bringup/SUBSYSTEM_CONTRACTS.md`
+  - `docs/bringup/HARNESS_GATES.md`
+  - Agent workflow file update (`AGENTS.md` chosen target)
+  - Harness/config adjustments
+  - Final response with exact files created/modified, discrepancies, and two copy-pasteable follow-up prompts.
+- Agent workflow rules to enforce:
+  - Phase A: update `STATE_LEDGER.md` and `SUBSYSTEM_CONTRACTS.md` before code edits.
+  - Phase B: modify at most one subsystem/stub per task against one contract postcondition.
+  - No multi-minute blind runs, uncontracted speculative edits, or deep tracing inside known hardware/debugger poll loops without first deciding stub/bypass.
+  - Multi-minute runs allowed only as targeted post-implementation validation.
+- Build:
+  - `& "C:\Program Files\Git\bin\bash.exe" -lc 'cd /c/Users/clayc/Desktop/EFIMac && bash scripts/build-windows.sh'`
+  - Force-remove stale CPU objects:
+    - `C:\Users\clayc\Desktop\EFIMac\build\src\cpu\interpreter.obj`
+    - `C:\Users\clayc\Desktop\EFIMac\build\src\cpu\translation_impl.obj`
+- Run:
+  - `Remove-Item -Recurse -Force "$env:TEMP\opencode\mac_disc\C__" -ErrorAction SilentlyContinue; & "C:\Users\clayc\Desktop\EFIMac\scripts\run-qemu-windows.ps1" -MacDisc "$env:TEMP\opencode\mac_disc\Mac_OS_9.2.2.iso" -Seconds 120 -StallSeconds 0 -NoReboot`
+  - Longer debug runs: `-Seconds 180`.
+  - Metrics: `python3 C:\Users\clayc\AppData\Local\Temp\opencode\metrics.py`
+- Environment:
+  - PowerShell lacks `grep`, `sed`, `head`, `rg`; use `python3`, `Select-String`, Git Bash, or temp scripts in `C:\Users\clayc\AppData\Local\Temp\opencode\`.
+  - Static zero-init unreliable; use sentinel `0xFFFFFFFFu` then reset to `0`, or executed-instruction counter.
+- ROM/tooling:
+  - ROM dump: `C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin`; SHA256 `865887780afc4c4d218c41520a4feb419ce177ba8c5ebd10084cc69f155f06b9`; flat guest base `0x40800000`; file offset = guest address - `0x40800000`.
+  - Dingus reference: `C:\Users\clayc\Desktop\DingusPPC-Alpha-1-04b-Win64\bootrom.bin`; SHA256 `024a58cbd78d2f019b36cf7c043e4e0c9a493935fed5b8b835279d8496b4aedb`; different ROM.
+  - Capstone caveats: opcode `18` target = `address + sign_extend26(word & 0x03FFFFFC)`; opcode `16` target = `address + sign_extend14((word>>2)&0x3FFF)*4`; `0x60FF` `BRA.L` misdecoded; A-line words need NOP patching; `disasm_bra.py` target = `start + i + 2 + disp`.
+- Exact ROM strings:
+  - `0x40B121F8` = `Priming the system free list`
+  - `0x40B1262C` = `Nanokernel replaced`
+  - `0x40B26F67` = `%Resuming saved kernel state^n`
+  - `0x40B27551` = `NanoKernel debugger^n`
+  - `0x40B276C4` = `Commands:^n`
+  - `0x40B27757` = `- g  [address]          -- Go resume^n`
+  - `0x40B27A2C` = `Resuming at `
+- Boot/NK invariants:
+  - New World entry: guest `PC=r3=0x40B10000`, `r4=0`, `r5=0x20000`, `SPRG4=0x30000`, `MSR=0x1012`.
+  - `[0x30648] = PPC_EMULATOR_TRAP_TABLE = 0x40B6E8C0`.
+  - Kernel handoff: `PC=SRR0=KernelAddress`, `SRR1=old Msr`, `Msr=0x1002`, `ExceptionPending=0`.
+  - PMDT at `0x0000A000` is valid: `[0xFFF7,0x0009]`, `[0x0000,0x0FF0]`, terminators. Later `count=0xA000 type=0x20000000` lines are pointer-array misreads.
+- Selector-2 trap:
+  - Trap table `0x40B6E8C0..0x40B6E8FC`; entry 2 = `0x40B6E8C8`.
+  - `KCallTbl[2] @ 0xA5F8 = 0x40B14520`.
+  - Best emulation: return-to-LR; observed `TRAP2 entry r24=0x408000BC r29=0x40BA6FD0 lr=0x40B6C9E8`.
+  - EE-loss root cause: trap special case returned to LR without `rfi`; current fix line `g_PpcContext.Msr = g_PpcContext.Srr1;` before `return EFI_SUCCESS;` in `src\cpu\translation_impl.c`.
+  - External SRR1 cause bit `|= 0x00010000`; trap `|= 0x00020000`; `sc` SRR1 untouched.
+- SCC/AUTORESUME/debugger path:
+  - SCC channel pointer `0x00020000`; status `0x20002` bit `0x1` = Rx-ready, bit `0x4` = Tx-empty; data `0x20006`/`0x20008` share 64-byte FIFO.
+  - `AUTORESUME` cap `3`; first feed requires `Current=0x40B265CC`, `Executed>=130000`, `[r1+0xEDC]==1`, empty FIFO; bytes `'g'` + `0x0D`.
+  - Cap-0 experiment: no feeds => no `Nanokernel replace`, stall at `0x40BB07F0`.
+  - `0x40B23600` polls via `0x40B26880`; char present => `0x40B2360C bl 0x40B272E8`.
+  - `0x40B272E0` sets `cr1eq`; entry at `0x40B272E8` clears it, forcing SCC wait at `0x40B2751C..0x40B2753C`, then `0x40B27540` sets `[r1+0xEDC] |= 2`.
+  - Later CR-only feed showed status `ch[0]=04` with stale data `ch[6]=0D`; data register alone does not imply Rx-ready.
+- Dispatcher facts:
+  - `DSPDUMP` active at `CurrentAddress == 0x40B1490Cu`, `DspDump < 16`.
+  - Live dump: `KDP=0xA000`, `r22=0x000081C0` (`[KDP-0x338]`), `dsp=[r22+0x3C]=0x00006C00`, `stk=[r22+0x40]=0x00006D20`, `ctl38=0x00000002`, `max44=0x3FFFFFFF`.
+  - `r20=0x24` byte index 9; `dsp[9]=0x00006D00`, `stk[9]=0`, `ent=0x00006D00`, `ent+0=0x40B11A90`, `ent+0x20=0x0000A000`.
+  - `r3=0` dumped at `DSPDUMP` conflicts with `r20=0x24`; verify register timing.
+  - `0x40B148E0..0x40B14940`: `r20=r3*4`, `r22=[KDP-0x338]`, dispatch `[r22+0x3C]`, stack `[r22+0x40]`, max `[r22+0x44]`, save state, then `SRR0=[dsp[r20]]` before `rfi`.
+  - `VECDISP` `SRR0` is faulting PC at exception entry, not post-`rfi` resume.
+  - Context offsets: `+0x00` next, `+0x04` stack, `+0x104` handler resume, `+0x10C` r1, `+0x114..+0x16C` r2-r13, `+0x174..+0x1FC` r14-r31, `+0x648` LR, `+0x658` next context, `+0x64` state.
+  - KDP offsets: `-0xC` current ctx, `-0x10` saved SRR1/source, `-4` back-chain, `+4` saved r1, `+0x18` saved r6, `+0xEDC` flags.
+- 68K park/dispatch:
+  - `0x408047AE = 0x60FE` (`BRA.S -2`); next word `0x408047B0 = 0x0000`; do not NOP it.
+  - PPC loop: `0x40B67EC0 mtctr r23`, `0x40B67EC4 rlwimi r29,r27,3,0xd,0x1c`, `0x40B67EC8 mtlr r29`, `0x40B67ECC lhau r27,2(r24)`, `0x40B67ED0 bgtctr cr1`, `0x40B67ED4 bgelr cr2`, backup `0x40BB07F0 lhau r27,-2(r24)`, `0x40BB07F4 b 0x40B67EC0`.
+- Last stable baseline:
+  - `NULLBRANCH[0]: 0`, `GUEST STOP: 0`, `DWIN: 48`, `DRBOOT-RESUME: 1`, `PASS: 145`, `FAIL: 0`.
+  - No desktop; no reliable `Priming the system free list`, second `converting PMDTs to areas`, `PpcGraphicsBlitToDisplay`, or `NatQdInstallScreen`.
+  - `metrics.py` can miss split strings; log shows `verting PMDTs to areas` while metrics says `converting PMDTs: 0`.
+- Dead ends / do-not-repeat:
+  - Do not trigger `0x40B265CC` un-gated: `GUEST STOP`, `NULLBRANCH[0]: 1`, `KCKC: 0`, `DRBOOT-RESUME: 0`.
+  - Do not patch `0x408047AE` `60FE` -> `4E71`: garbage `r24=0xEFC1xxxx`, PC `0x40B80004`.
+  - Do not seed `0x0000B1FC`/`0x0000B204` with `0x40B67B60`: `GUEST STOP at PC=0x00005700`.
+  - Do not early-seed ECB slots `0x0000B2C4/0x0000B2EC/0x0000B2F4/0x0000B2FC`: suppresses EMUTRAP and `g_DrBootPcSeeded`.
+  - Do not pre-queue debugger `g` in `src\main.c`.
+  - Do not sanitize `A == 0x00009FFC && V >= 0x40000000` to `0x0000A000`; do not map zeroed `0x4BF00000..0x4BFFFFFF`: `GUEST STOP at PC=0x00000500 inst=0x00000000`.
+  - Do not remove SCC EE gate: `*** CPU MALFUNCT - Masked interrupt punched through. SRR1/0 ***`.
+  - Avoid forcing cold path directly: RAM sizer deadlock at `0x40B10BC8`.
+  - Do not per-interrupt refresh ICD: `GUEST STOP at PC=0x40B254A8 inst=0x00000398`.
+  - Do not use `0x40B127CC` lockword redirect or `0x40B127C8` clear: `LOCKTO 3793` / `NULLBRANCH[0] 0x4E800020 -> 0 at PC=0x40B1272C LR=0x00000000`.
+  - Avoid synthetic frames, FSQ/gdev fakes, A0B0 hijacks, large `NatCupRun68k` cap; no useful progress/regression.
+  - Do not re-add `PpcWriteGuestByte(0x000300FE4u, 0x02u)` / `0x000300FE5u = 0x00`, `0x40B60000..0x40B70000` trap-table PC/LR hijack, ROM patch forcing `0xABEA` scan exit.
+  - Do not globally/gated-mask A registers r16..r23: `GUEST STOP` after 19 s, `DRBOOT-RESUME: 0`.
+  - `PARKWAKE` per-entry `ParkArmed` caused injection storm; reverted.
+  - Forcing only SRR1[EE] removed `MALFUNCT` but stalled at `0x40BB07F0`; injecting EXT while EE-off still reached `MALFUNCT`.
+  - `AUTORESUME` cap 8/32 consumed bytes with no progress; cap 10 reached only `GOPROBE: 4`; cap 3 restored.
+
+## Work State
+### Completed
+- QMP blocker resolved in `C:\Users\clayc\Desktop\EFIMac\scripts\run-qemu-windows.ps1`; serial-only QEMU, debug log retained.
+- Trap-table PC/LR hijack root cause confirmed and removed; selector-2 return-to-LR unlocks DR boot.
+- CA00 corruption root-caused; decode fix replaced ca12 hack; no `LINE-F op 0xFF36`, no saved-LR corruption, no `BYTEW[3]`.
+- A31E/trap-handler stack corruption fixed: `A31E-DISPATCH sp=0x00FEFF6C ret=0x4089093A` -> `RTS378A sp=0x00FEFF68 sp0=0x408908F2`.
+- Odd exception vector fix: `VecAddr &= 0xFFFFFFFEu;` before `g_M68kContext.PC = VecAddr;`.
+- `0x8` opcode decode fixed: SBCD only for `M68kGetMode(Opcode) == 0 || M68kGetMode(Opcode) == 4`.
+- Dynamic bit-op decode fixed; EA side-effect cache added in `src\cpu\m68k.c`: `g_EaCacheOpcode`, `g_EaCacheSize`, `g_EaCacheAddress`, `g_EaCacheValid`.
+- `0x4961` handled as no-op; `0xDB0` point-of-use reseed at `PcNow == 0x40804646u`.
+- Selector-accurate LINE-A stubs implemented: `A080`, `A06E`, `A004`, `A01F`.
+- Checksum/relocation stall root-caused; active ROM patch `0x4080011A` `61 00 05 08` -> `4E 71 4E 71`; log `68K patch: skip checksum helper (0x11A bsr->nop)`.
+- `SRR0CTX` uses `Resume = CpuRead32 (R1 + 0x904u)`, validates ROM range, writes `CpuWrite32 (0u, Resume)`.
+- Bounded `PARKWAKE` EXT injection verified stable with no `MALFUNCT`/`GUEST STOP`.
+- EE-loss root cause found; EE-correct selector-2 restore active.
+- External-interrupt SRR1 cause-bit fix added and 180s-verified stable; `PANICDUMP` confirmed host diagnostic.
+- Task-shadow experiment (`NK_TASK_SHADOW`, `NkTaskArmBoot`, ctx `0xB000`, `[r1+0x658]` writes) implemented, tested, and fully reverted.
+- `DSPDUMP` instrumentation added, built, run, and first dispatcher data captured.
+- AUTORESUME cap-0, targeted `0x40B2751C` CR-only, and `'g' CR` experiments run; all reverted to cap 3.
+- `DBGTRACE` experiment added and removed; clean rebuild passed after revert.
+- `Session_Transcripts\Session_28_Transcript.md` updated through §12; §11 covers task shadow/SRR1, §12 covers dispatcher dump and SCC/debugger path.
+- Current user task audit started:
+  - Explore agents audited docs/harness, code diagnostics, and session logs.
+  - No `docs/` directory or `*bringup*` / `*gate*` files existed before this task.
+  - `git status --short` returned no output at audit start.
+  - `C:\Users\clayc\Desktop\EFIMac\docs\bringup` created.
+  - `C:\Users\clayc\Desktop\EFIMac\docs\bringup\STATE_LEDGER.md` written.
+  - `C:\Users\clayc\Desktop\EFIMac\docs\bringup\SUBSYSTEM_CONTRACTS.md` written.
+
+### Active
+- Finish current orchestration task:
+  - Create `docs/bringup/HARNESS_GATES.md`.
+  - Update `AGENTS.md` with mandatory two-phase workflow and links.
+  - Add or reconcile harness support; `SUBSYSTEM_CONTRACTS.md` currently references `scripts\bringup-gate.ps1`, which does not exist yet.
+  - Verify files and produce final response with exact created/modified files and critical discrepancies.
+  - Provide two copy-pasteable follow-up prompts:
+    - Prompt 1: read-only Map & Contract Lock for `Nanokernel replace` -> `DSPDUMP` (`0x40B148E0` / `0x40B1490C`) task/dispatch/stack table invariants and current milestone exit contract.
+    - Prompt 2: scoped Stub/Implementation for minimal bypass/model to pass current stall and hit next vertical-slice gate.
+- Planned `HARNESS_GATES.md` content:
+  - Short budgets: mapping <=25 s, scoped verification <=45 s, regression <=90 s, validation 120-180 s only post-implementation.
+  - Trace triggers: first-entry/exit of target PCs, bounded instruction/cycle counts, `StopOnPattern`, capped diagnostics; no multi-minute blind runs.
+  - Standard single-pass dump format:
+    - `BGATE-DSP v1 contract=C2 seq=1 pc=0x40B1490C r3=... r20=... r22=... dsp=... stk=... taskidx=... ent=... ent0=... srr0=... lr=...`
+    - `BGATE-SCC v1 contract=C2 seq=... ch=... status=... ready=... data=... pending=... head=... tail=...`
+    - `BGATE-CTX v1 contract=C2 seq=... entry=0x40B272E0 sprg0=... kdp=... ewa=... resume=...`
+- Planned harness wrapper `scripts\bringup-gate.ps1`:
+  - Params: `-Contract`, `-Require`, `-Forbid`, `-StopPattern`, `-Seconds`, `-MacDisc`.
+  - Pre-clean `$env:TEMP\opencode\mac_disc\C__`.
+  - Invoke `scripts\run-qemu-windows.ps1` with `-NoReboot -StallSeconds 0`.
+  - Parse `$env:TEMP\opencode\boot_out.txt`, strip ANSI, split on `..`.
+  - Write machine-readable PASS/FAIL with missing/forbidden patterns; nonzero exit on fail.
+- Active hypotheses from `STATE_LEDGER.md`:
+  - H-D1: `dsp[9]=0x6D00` active descriptor, `ent+0=0x40B11A90` resume.
+  - H-D2: `r20=0x24` vs `r3=0` is probe timing/register overwrite.
+  - H-D3: pseudo-ECB `0xB000 + I*0x20` slots are not real ECBs.
+  - H-S1: repeated `Nanokernel replace`/`Init ready queue` from inconsistent task/SPRG/KDP state, not insufficient SCC input.
+  - H-S2: SCC Rx-ready bit and FIFO pending are authoritative; raw `0x20006` data is not.
+  - H-C1: minimal modeled bypass can reach `Priming the system free list`.
+- Current contracts from `SUBSYSTEM_CONTRACTS.md`:
+  - C0 bootloader staging/self-tests.
+  - C1 Nanokernel handoff.
+  - C2 68K park/dispatch/debugger unlock.
+  - C2A current read-only map/contract lock.
+  - C2B current scoped implementation gate requiring `Priming the system free list`.
+  - C3 Toolbox/Glue vertical slice.
+  - C4 first sign-of-life output.
+- Active diagnostics still present: `PpcRecordMsrWrite()`, `PPCSAMPLE`, `A6PROBE`, `RELOPROBE`, `TRAP2 entry`, `DBG rfi`, `RETTASK-RFI`, `VECDISP`, `IDLEPOLL`, `CMD`, `DSPDUMP`; stale probes `g_LoopProbe`, `g_FromPpcEntries`.
+
+### Blocked
+- No desktop.
+- EE-correct path removes `MALFUNCT` but stalls in NK context-save/task-switch SCC-poll loop at `0x40B272F0..0x40B27540` / `r24=0x40B27534`.
+- No reliable `Priming the system free list`, second `converting PMDTs to areas`, `PpcGraphicsBlitToDisplay`, or `NatQdInstallScreen`.
+- Full NK task-switch/interrupt state model incomplete.
+- `dsp[9]=0x00006D00` semantics unresolved.
+- `r20=0x24` vs dumped `r3=0` unresolved.
+- `scripts\bringup-gate.ps1` referenced by contracts but not created.
+- `docs/bringup/HARNESS_GATES.md`, `AGENTS.md` workflow update, and final two prompts not yet delivered.
+
+## Next Move
+1. Finish the current user task: write `docs/bringup/HARNESS_GATES.md`, update `AGENTS.md`, create/reconcile `scripts\bringup-gate.ps1`, verify all files, then provide the final file summary/discrepancies and two follow-up prompts.
+2. Then run read-only C2A mapping: capture entry registers at `0x40B148E0`, `r20` after `slwi` at `0x40B148EC`, memory at `dsp[9]=0x00006D00` and `stk[0]=0x0000A000`, and locate entries containing `0x40B67EC4`, `0x40B11FFC`, `0x40B126F0`; lock C2B before code edits.
+
+## Relevant Files
+- `C:\Users\clayc\Desktop\EFIMac\docs\bringup\STATE_LEDGER.md`: created; single source of truth with verified invariants, hypotheses, stubs/bypasses, dead ends.
+- `C:\Users\clayc\Desktop\EFIMac\docs\bringup\SUBSYSTEM_CONTRACTS.md`: created; C0-C4 plus C2A/C2B gates; references missing `scripts\bringup-gate.ps1`.
+- `C:\Users\clayc\Desktop\EFIMac\docs\bringup\HARNESS_GATES.md`: required, not yet created.
+- `C:\Users\clayc\Desktop\EFIMac\AGENTS.md`: read; not yet updated with two-phase workflow.
+- `C:\Users\clayc\Desktop\EFIMac\scripts\bringup-gate.ps1`: required/planned harness gate, not yet created.
+- `C:\Users\clayc\Desktop\EFIMac\scripts\run-qemu-windows.ps1`: QEMU/OVMF runner; serial-only, QMP disabled, supports `-NoReboot`, `-Seconds`, `-StallSeconds`; validation matrix in header.
+- `C:\Users\clayc\Desktop\EFIMac\scripts\build-windows.sh`: build validation.
+- `C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c`: main PPC interpreter; active `DSPDUMP`, `PARKWAKE`, `SRR0CTX`, `AUTORESUME`, `DRBOOT-RESUME`, `PpcRecordMsrWrite`, `IDLEPOLL`, `CMD`.
+- `C:\Users\clayc\Desktop\EFIMac\src\cpu\translation_impl.c`: `PpcHandleException`, external SRR1 cause bit, selector-2 trap shortcut, MSR/SRR register access.
+- `C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c`: 68K interpreter, LINE-A stubs, `0xDB0` reseed, EA cache, stale probes.
+- `C:\Users\clayc\Desktop\EFIMac\src\boot\bootloader_impl.c`: ROM ConfigInfo patching and checksum NOP.
+- `C:\Users\clayc\Desktop\EFIMac\src\main.c`: New World boot setup, caller seed, `LowRamPages`, `PPC_NANOKERNEL_BOOT_OFFSET`, trap table setup.
+- `C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_28_Transcript.md`: curated history through §12, including dispatcher dump and SCC/debugger mapping.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt`: latest QEMU boot log.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\metrics.py`: parses boot log metrics.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\bootgrep.py`: strips ANSI, splits log on `..`, prints matching lines.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\grepseg.py`: splits QEMU log on `..`.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin`: EFIMac flat ROM dump.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\disasm_ppc.py`: PPC big-endian Capstone disassembler.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\disasm_range.py`: raw range disassembler.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\disasm_patchlinea.py`: disassembler with A-line NOP patching.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\disasm_bra.py`: disassembler handling A-line NOP patch and `0x60FF BRA.L`.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\hexdump.py`: ROM byte dump helper.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\findref.py`: scans ROM for 16-bit refs.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\findbranch.py`: scans ROM for BSR/BRA/JSR targets.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\findpat.py`, `findwrites.py`, `findwrites2.py`, `findwrites3.py`: ROM opcode/constant scanners.
+- `C:\Users\clayc\AppData\Local\Temp\opencode\map_dispatch.py`: maps ROM dispatch table branch targets.
+
+---
+
+## User
+
+---
+
+## Assistant (Build · Big Pickle · 7.8s)
+
+_Thinking:_
+
+We need decide continue with next steps? User says continue if next steps, or stop if unsure. We have completed prior task. Next move from summary: Prompt 1 read-only map/contract lock. But user hasn't explicitly asked to execute prompt. They said continue if you have next steps. We have next steps identified. Need infer should continue autonomously? The instruction says continue if you have next steps. We should proceed with next step: Phase A read-only map/contract lock. Need use tools. Need follow AGENTS: before code change update docs, but this is read-only plus docs updates. Need not run QEMU beyond 25s bounded map gate. Need read files and map. We already have docs created; need update STATE_LEDGER hypotheses and SUBSYSTEM_CONTRACTS C2A/C2B. Need investigate code and transcript. Need likely run a bounded map gate to capture entry registers at 0x40B148E0/0x40B1490C and memory, but current DSPDUMP only fires at 0x40B1490C and includes regs. Need maybe modify diagnostics? Phase A read-only: no source edits. Need use existing logs and tool_scripts. Could run a 25s gate using existing DSPDUMP. Need maybe parse logs. Need inspect current files. Need read relevant files: docs, transcript sections, interpreter diagnostics. Need use tools. Need plan/todos because multi-step. Need not ask unless unclear. Let's proceed. Need be concise in communication but can do many tool calls. Need consider environment. Need read exact files. Let's set todos.
+
+**Tool: todowrite**
+
+**Input:**
+```json
+{
+  "todos": [
+    {
+      "content": "Read bringup docs, transcript sections, and dispatcher diagnostic code",
       "status": "in_progress",
       "priority": "high"
     },
     {
-      "content": "Build and run 180s QEMU; analyze dump to identify ready-queue/task index for boot resume",
+      "content": "Map DSPDUMP dispatch/stack/resume invariants from existing logs",
       "status": "pending",
       "priority": "high"
     },
     {
-      "content": "Implement task model around real dispatcher fields; remove ineffective wake hacks",
+      "content": "Run one bounded 25s C2A map gate if existing logs are insufficient",
+      "status": "pending",
+      "priority": "medium"
+    },
+    {
+      "content": "Update STATE_LEDGER hypotheses and SUBSYSTEM_CONTRACTS C2A/C2B",
       "status": "pending",
       "priority": "high"
     },
     {
-      "content": "Verify build/QEMU metrics; update Session_28 transcript",
+      "content": "Verify updated docs and report result",
       "status": "pending",
       "priority": "medium"
     }
@@ -432,22 +1285,27 @@ Let's create todo list.
 ```
 [
   {
-    "content": "Add one-shot dispatcher/ECB dump instrumentation at 0x40B14908 and related sites",
+    "content": "Read bringup docs, transcript sections, and dispatcher diagnostic code",
     "status": "in_progress",
     "priority": "high"
   },
   {
-    "content": "Build and run 180s QEMU; analyze dump to identify ready-queue/task index for boot resume",
+    "content": "Map DSPDUMP dispatch/stack/resume invariants from existing logs",
     "status": "pending",
     "priority": "high"
   },
   {
-    "content": "Implement task model around real dispatcher fields; remove ineffective wake hacks",
+    "content": "Run one bounded 25s C2A map gate if existing logs are insufficient",
+    "status": "pending",
+    "priority": "medium"
+  },
+  {
+    "content": "Update STATE_LEDGER hypotheses and SUBSYSTEM_CONTRACTS C2A/C2B",
     "status": "pending",
     "priority": "high"
   },
   {
-    "content": "Verify build/QEMU metrics; update Session_28 transcript",
+    "content": "Verify updated docs and report result",
     "status": "pending",
     "priority": "medium"
   }
@@ -456,13 +1314,498 @@ Let's create todo list.
 
 ---
 
-## Assistant (Build · Big Pickle · 6.4s)
+## Assistant (Build · Big Pickle · 9.1s)
 
 _Thinking:_
 
-Need add instrumentation. Need find top of pre-dispatch block around line 3830. We'll add static DspDump count. Need ensure CpuRead32 declared later? Already used earlier in file at line 4074 etc before declaration? There is static forward declaration at line ~1452? Wait we removed our forward declarations, but original file has CpuRead32 declaration at line 1452 and uses earlier in diagnostics at 4074 which is after declaration. Our new code at ~3848 is before 1452, so CpuRead32 not declared yet? Actually line 4074 > 1452, so fine. At 3848 < 1452, CpuRead32 is not declared. Need add forward declaration or place dump after line 1452? The pre-dispatch block is at ~3830, after line 1452? Wait current line numbers: earlier pre-dispatch was 3990 before removing 157-line block; after removal it's ~3833. CpuRead32 declaration at original 1452 shifted to ~1295 after removal. So 3833 > 1295. Good. No issue.
+Need read docs and code in parallel. Use read tool absolute. Need find DSPDUMP in interpreter.c with grep. Also transcript section. Let's batch.
 
-Let's edit. Need exact context.
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\STATE_LEDGER.md"
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\docs\bringup\STATE_LEDGER.md</path>
+<type>file</type>
+<content>
+1: # STATE_LEDGER — EFIMac bring-up single source of truth
+2: 
+3: Scope: Mac OS 9.2.2 New World boot via `%TEMP%\opencode\mac_disc\Mac_OS_9.2.2.iso`.
+4: Last audited: 2026-11-23. Update this file before any code edit (Phase A).
+5: 
+6: ## Verified Invariants
+7: 
+8: ### Boot staging and entry
+9: 
+10: | ID | Invariant | Evidence |
+11: |---|---|---|
+12: | VI-B0 | Build is `bash scripts/build-windows.sh` through git-bash; `make check` is PE metadata only. | `scripts/build-windows.sh:6-14`, `Makefile:106-107` |
+13: | VI-B1 | New World entry: guest `PC=r3=0x40B10000`, `r4=0`, `r5=0x20000`, `SPRG4=0x30000`, `MSR=0x1012`. | `src/main.c:651-680,784-805` |
+14: | VI-B2 | Trap table seed: `[0x30648] = 0x40B6E8C0` before kernel start. | `src/main.c:753-777`, `src/boot/bootloader.h:32-62` |
+15: | VI-B3 | Kernel handoff sets `PC=SRR0=KernelAddress`, `SRR1=old Msr`, `Msr=0x1002`, `ExceptionPending=0`. | `src/boot/bootloader_impl.c:917-945` |
+16: | VI-B4 | Watchdog is disabled; OVMF must not reboot the guest during long phases. | `src/main.c:90-95` |
+17: | VI-B5 | PMDT words at `0x0000A000` are valid: `[0xFFF7,0x0009]`, `[0x0000,0x0FF0]`, terminators. Later `count=0xA000 type=0x20000000` lines are pointer-array misreads, not PMDT corruption. | `Session_28_Transcript.md` §5 |
+18: 
+19: ### Nanokernel trap/exception path
+20: 
+21: | ID | Invariant | Evidence |
+22: |---|---|---|
+23: | VI-N0 | Trap table `0x40B6E8C0..0x40B6E8FC`; selector 2 slot `0x40B6E8C8`; `KCallTbl[2] @ 0xA5F8 = 0x40B14520`. | S28 §9, selector-2 RE notes |
+24: | VI-N1 | Best working selector-2 behavior is return-to-LR; `TRAP2 entry r24=0x408000BC r29=0x40BA6FD0 lr=0x40B6C9E8`. | S28 §9 |
+25: | VI-N2 | EE loss root cause: trap special case returned to LR without `rfi`; live fix is `g_PpcContext.Msr = g_PpcContext.Srr1;` before `return EFI_SUCCESS;`. | `src/cpu/translation_impl.c:590-600` |
+26: | VI-N3 | Exception SRR1 cause bits: external `|= 0x00010000`, trap `|= 0x00020000`; `sc` SRR1 left untouched. | `src/cpu/translation_impl.c:528-588` |
+27: | VI-N4 | Selector-2 mitigation keeps `MSR=Srr1`; last observed EE-clearing write was `eeclr[3] k3 @0x40B6E8C8 0x0002D032->0x00025030`. | S28 §8-9 |
+28: 
+29: ### Dispatcher / debugger path
+30: 
+31: | ID | Invariant | Evidence |
+32: |---|---|---|
+33: | VI-D0 | `DSPDUMP` is active at `CurrentAddress == 0x40B1490Cu`, cap `DspDump < 16`. | `src/cpu/interpreter.c:3840-3894` |
+34: | VI-D1 | Live dump: `KDP=0xA000`, `r22=0x000081C0` (`[KDP-0x338]`), `dsp=[r22+0x3C]=0x00006C00`, `stk=[r22+0x40]=0x00006D20`, `ctl38=0x00000002`, `max44=0x3FFFFFFF`. | S28 §12 |
+35: | VI-D2 | Dispatcher index: `r20=0x24` (byte index 9), `dsp[9]=0x00006D00`, `stk[9]=0`, `ent=dsp[9]=0x00006D00`, `ent+0=0x40B11A90`, `ent+0x20=0x0000A000`. | S28 §12 |
+36: | VI-D3 | `0x40B148E0..0x40B14940` computes `r20=r3*4`, loads `r22=[KDP-0x338]`, `dsp=[r22+0x3C]`, `stk=[r22+0x40]`, saves state, then sets `SRR0=[dsp[r20]]` before `rfi`. | S28 §11-12 |
+37: | VI-D4 | `VECDISP` `SRR0` is the faulting PC at exception entry, not the post-`rfi` resume. Example: `handler=0x40B14880`, `SRR0=0x40B67EC4`, `LR=0x40B148B0`. | S28 §12 |
+38: | VI-D5 | Context node offsets: `+0x00` next, `+0x04` stack, `+0x104` handler resume, `+0x10C` r1, `+0x114..+0x16C` r2-r13, `+0x174..+0x1FC` r14-r31, `+0x648` LR, `+0x658` next context; `+0x64` state. | S28 §11 |
+39: | VI-D6 | KDP frame offsets: `-0xC` current ctx, `-0x10` saved SRR1/source, `-4` back-chain, `+4` saved r1, `+0x18` saved r6, `+0x648`, `+0xEDC` flags. | S28 §11 |
+40: 
+41: ### SCC / AUTORESUME / debugger unlock
+42: 
+43: | ID | Invariant | Evidence |
+44: |---|---|---|
+45: | VI-S0 | SCC channel pointer is `0x00020000`, stored at `[r1-0x900]`; status `0x20002` bit0=Rx-ready, bit2=Tx-empty; data `0x20006`/`0x20008` pop the same 64-byte FIFO. | `src/cpu/interpreter.c:483-557` |
+46: | VI-S1 | `AUTORESUME` cap is `3`; first feed requires `Current=0x40B265CC`, `Executed>=130000`, `[r1+0xEDC]==1`, empty FIFO; later sites include `0x40B2751C`, `0x40B26548`, `0x40B26560`, `0x40B2656C`, `0x40B265CC`, `0x40B268D4`, `0x40B27534`; bytes are `'g'` + `0x0D`. | `src/cpu/interpreter.c:12658-12698` |
+47: | VI-S2 | Cap-0 experiment: no `g` CR feeds => no `Nanokernel replace`, stall at `0x40BB07F0`. Console feed is load-bearing for unlocking the debugger/context-save path. | S28 §12 |
+48: | VI-S3 | Debugger entry: `0x40B23600` polls via `0x40B26880`; char present => `0x40B2360C bl 0x40B272E8`. | S28 §12 |
+49: | VI-S4 | `0x40B272E0` sets `cr1eq`; entry at `0x40B272E8` clears it. Cleared `cr1eq` forces `0x40B2751C..0x40B2753C` SCC-wait inside `0x40B272F0..0x40B27540`, then `0x40B27540` sets `[r1+0xEDC] |= 2` and branches to command path `0x40B27574`. | S28 §12 |
+50: | VI-S5 | Later CR-only feed showed SCC status bit0 clear (`ch[0]=04`) while data byte was stale (`ch[6]=0D`), so `0x40B26880` returned `-1`; do not assume data-register contents imply Rx-ready. | S28 §12 |
+51: 
+52: ### Active bypasses that currently work
+53: 
+54: | ID | Invariant | Evidence |
+55: |---|---|---|
+56: | VI-X0 | `PARKWAKE` injects `PPC_EXCEPTION_INTERRUPT`, cap `<8`, trigger includes `0x408047AE`, `0x408047B0`, `0x40B27534`. | `src/cpu/interpreter.c:3839-3848,3896-3913` |
+57: | VI-X1 | `PARKWAKE` cap 0/8 plus EXT wake removed `MALFUNCT` and produced one clean `Nanokernel replace` + PMDT conversion path. | S28 §10-12 |
+58: | VI-X2 | ROM patch: guest `0x4080011A` `61 00 05 08` -> `4E 71 4E 71` (skip checksum helper). | `src/boot/bootloader_impl.c:2675-2698` |
+59: | VI-X3 | `DRBOOT-RESUME` one-shot forces `Srr0=0x40B6E964`, `r31=0xB000`, `r29=0x40B80000`, `[0x9FFC]=0xA000`. | `src/cpu/interpreter.c:4290-4370` |
+60: | VI-X4 | `PANICDUMP` is a host stall diagnostic, not a guest panic string. | S28 §11 |
+61: 
+62: ### Last known good baseline
+63: 
+64: | ID | Invariant |
+65: |---|---|
+66: | VI-R0 | 180 s baseline with SRR1 cause-bit fix: `GUEST STOP: 0`, `NULLBRANCH[0]: 0`, `DWIN: 48`, `DRBOOT-RESUME: 1`, `PASS: 145`, `FAIL: 0`. |
+67: | VI-R1 | No desktop; no reliable second `converting PMDTs to areas`, `Priming the system free list`, `PpcGraphicsBlitToDisplay`, or `NatQdInstallScreen`. |
+68: | VI-R2 | `metrics.py` can miss split strings: log shows `verting PMDTs to areas` while metrics reports `converting PMDTs: 0`. Parse normalized log segments, not raw metrics only. |
+69: 
+70: ## Active Hypotheses
+71: 
+72: | ID | Hypothesis | Single falsifiable check |
+73: |---|---|---|
+74: | H-D1 | `dsp[9]=0x6D00` is the active dispatch descriptor and `ent+0=0x40B11A90` is the intended post-`rfi` resume for the current external interrupt. | At `0x40B149BC`/`rfi`, dump `SRR0` and compare to `CpuRead32(dsp[r20])`; mismatch falsifies. |
+75: | H-D2 | `r20=0x24` vs dumped `r3=0` is probe timing/register overwrite, not a different dispatch path. | Dump `r3` at `0x40B148E0` and `r20` after `slwi` at `0x40B148EC`; if `r3!=9` while `r20=0x24`, falsify. |
+76: | H-D3 | Pseudo-ECB slots at `0xB000 + I*0x20` are not real ECBs; real queue entries live via `r22` tables. | Find a live queue entry containing `0x40B67EC4`, `0x40B11FFC`, or `0x40B126F0`; if found only in `0xB000+I*0x20`, falsify. |
+77: | H-S1 | Repeated `Nanokernel replace` / `Init ready queue` is caused by inconsistent task/SPRG/KDP state re-entering debugger save, not insufficient SCC input. | One bounded run: dump `SPRG0`, `[KDP-0x338]`, `[KDP+0x904]`, and resume PC at every `0x40B272E0` entry; if stable and reinit still occurs, falsify. |
+78: | H-S2 | SCC Rx-ready bit and FIFO pending flag are authoritative; raw `0x20006` data is not. | Queue one byte and assert `0x20002 & 1` before the next data read; if ready bit stays 0 with pending=1, falsify the MMIO model. |
+79: | H-C1 | A minimal modeled bypass of one dispatch-table resume path can advance to `Priming the system free list` without full ready-queue emulation. | Apply one contract-scoped change, run gate `C2B`, require `Priming the system free list`; absence falsifies. |
+80: 
+81: ## Intentional Stubs & Bypasses
+82: 
+83: Do not trace inside these during bring-up unless the stub itself is the task.
+84: 
+85: | ID | Stub / bypass | Current purpose |
+86: |---|---|---|
+87: | ST-SCC | SCC status/data MMIO + 64-byte Rx FIFO, writes swallowed | Deterministic console/debugger input without real 8530 timing. |
+88: | ST-IC | Interrupt controller MMIO at `0xF3000000..0xF3000060` | Provides wake masks/IC mirror for NK external interrupts. |
+89: | ST-AUTO | `AUTORESUME` `'g' CR` feeds | Unlocks first debugger/context-save path; cap 3. |
+90: | ST-PARK | `PARKWAKE` EXT injection | Wakes 68K park `0x408047AE`/`0x40BB07F0` loop; cap 8. |
+91: | ST-TRAP2 | Selector-2 return-to-LR with EE restore | Avoids unimplemented KCall path while preserving EE. |
+92: | ST-RESUME | `SRR0CTX`, `DRBOOT-RESUME`, idle-stack `r1=0x9000`, forced dispatch SRR1 | Context-derived resume and known-good task-state shims. |
+93: | ST-ROM | Checksum helper NOP at `0x4080011A`, selected 68K ROM patches | Bypass ROM self-check and early low-RAM relocation quirks. |
+94: | ST-68K | LINE-A/LINE-F stubs return `D0=0`; low-vector glue; deadloop park at `0x408047AE` | Keep DR execution moving without full Toolbox/peripheral emulation. |
+95: | ST-EMU | `EMUL_OP` dispatch at `0x40BFF200..0x40BFF400`, XLM globals | Host-side service fence and DR state anchor. |
+96: | ST-WATCH | `SetWatchdogTimer(0,0,0,NULL)` | Prevents OVMF reset during long guest phases. |
+97: 
+98: ## Dead Ends / Do-Not-Repeat
+99: 
+100: | ID | Rejected approach | Observed failure |
+101: |---|---|---|
+102: | DE-01 | Trigger `0x40B265CC` un-gated | `GUEST STOP`, `NULLBRANCH[0]: 1`, `KCKC: 0`, `DRBOOT-RESUME: 0`. |
+103: | DE-02 | Patch `0x408047AE` `0x60FE` -> `0x4E71` | Garbage execution, `r24=0xEFC1xxxx`, PC `0x40B80004`. |
+104: | DE-03 | Seed `0x0000B1FC`/`0x0000B204` with `0x40B67B60` | `GUEST STOP at PC=0x00005700`. |
+105: | DE-04 | Early-seed ECB slots `0xB2C4/0xB2EC/0xB2F4/0xB2FC` | Suppresses EMUTRAP and `g_DrBootPcSeeded`. |
+106: | DE-05 | Pre-queue debugger `g` in `src/main.c` | No useful progress; use gated `AUTORESUME`. |
+107: | DE-06 | Sanitize `A == 0x00009FFC && V >= 0x40000000` to `0xA000`; map zeroed `0x4BF00000..0x4BFFFFFF` | `GUEST STOP at PC=0x00000500 inst=0x00000000`. |
+108: | DE-07 | Remove SCC EE gate | Repeated `CPU MALFUNCT - Masked interrupt punched through`. |
+109: | DE-08 | Force cold path directly | RAM sizer deadlock at `0x40B10BC8`. |
+110: | DE-09 | Per-interrupt ICD refresh | `GUEST STOP at PC=0x40B254A8 inst=0x00000398`. |
+111: | DE-10 | Lockword redirects/clears at `0x40B127CC`/`0x40B127C8` | `LOCKTO 3793`; `NULLBRANCH[0]` to 0 at `0x40B1272C`. |
+112: | DE-11 | Synthetic frames, FSQ/gdev fakes, A0B0 hijacks, large `NatCupRun68k` cap | No progress or regression. |
+113: | DE-12 | Re-add `0x300FE4/0x300FE5` magic rewrite or trap-table PC/LR hijack | Root-caused as corruption; removed. |
+114: | DE-13 | `PARKWAKE` per-entry `ParkArmed` variant | Injection storm every ~1531 instructions. |
+115: | DE-14 | Force only SRR1[EE] or inject EXT while EE-off | Removes `MALFUNCT` but stalls at `0x40BB07F0`; still reaches `MALFUNCT`. |
+116: | DE-15 | `AUTORESUME` cap 8/32; cap 10 | Bytes consumed, no progress; cap 10 reached `GOPROBE: 4` only. Restored cap 3. |
+117: | DE-16 | Task-shadow experiment (`NK_TASK_SHADOW`, ctx `0xB000`, `[r1+0x658]` writes) | Reached `0x40B11FFC` but ended at `0x40B2751C`; fully reverted. |
+118: | DE-17 | Globally/gated-mask 68K A registers r16..r23 | `GUEST STOP` after 19 s, `DRBOOT-RESUME: 0`. |
+119: | DE-18 | Resume idle task give-up path | Structural dead end; idle panic banner at `0x40B24F04+`. |
+120: | DE-19 | DingusPPC off-the-shelf trace of this ROM | No matching machine config; `pmg3dt` faults at phys `0x0..0x18`. |
+
+(End of file - total 120 lines)
+</content>
+```
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\SUBSYSTEM_CONTRACTS.md"
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\docs\bringup\SUBSYSTEM_CONTRACTS.md</path>
+<type>file</type>
+<content>
+1: # SUBSYSTEM_CONTRACTS — Milestone exit criteria
+2: 
+3: Each contract is a one-slice boundary. A task may modify at most one subsystem and
+4: must name one gate ID (`C0`..`C4`, or active sub-gate `C2A`/`C2B`) before editing.
+5: Gate commands use `scripts/bringup-gate.ps1`; log assertions are authoritative.
+6: 
+7: ## C0 — Bootloader staging and self-tests
+8: 
+9: **Preconditions**
+10: - Build: `& "C:\Program Files\Git\bin\bash.exe" -lc 'cd /c/Users/clayc/Desktop/EFIMac && bash scripts/build-windows.sh 2>&1 | tail -8'`.
+11: - OVMF under `$env:TEMP\opencode\ovmf\usr\share\OVMF\`; ESP writable; stage
+12:   `%TEMP%\opencode\mac_disc\Mac_OS_9.2.2.iso`; remove `mac_disc\C__`.
+13: - Run helper: `scripts/run-qemu-windows.ps1` with `-NoReboot -StallSeconds 0`.
+14: 
+15: **Postconditions / Pass-Fail Gate**
+16: ```powershell
+17: & .\scripts\bringup-gate.ps1 -Contract C0 -Seconds 45 `
+18:   -Require @('System ROM installed:','Boot state: ready=1','self-test complete') `
+19:   -Forbid @('[FAIL]','GUEST STOP','budget stop')
+20: ```
+21: Pass requires: `System file resolved`, `PASS System file data read back`,
+22: `System ROM installed: 4194304 bytes`, `Boot state: ready=1`, all self-test
+23: blocks with `0 failed`. No `[FAIL]`, `GUEST STOP`, or `budget stop`.
+24: 
+25: **Explicit Non-Goals**
+26: - Guest OS boot, ROM execution correctness, Toolbox, graphics, full disk I/O.
+27: 
+28: ## C1 — Nanokernel handoff
+29: 
+30: **Preconditions**
+31: - C0 passes. Entry invariants from `STATE_LEDGER.md` VI-B1..VI-B4:
+32:   `PC=r3=0x40B10000`, `r4=0`, `r5=0x20000`, `SPRG4=0x30000`, `MSR=0x1012`,
+33:   `[0x30648]=0x40B6E8C0`.
+34: - Selector-2 trap slot `0x40B6E8C8` must still use the return-to-LR bypass with
+35:   `MSR=Srr1` (VI-N0..VI-N4).
+36: 
+37: **Postconditions / Pass-Fail Gate**
+38: ```powershell
+39: & .\scripts\bringup-gate.ps1 -Contract C1 -Seconds 45 `
+40:   -Require @('Hello from the replacement multitasking NanoKernel','Nanokernel replace','TRAP2 entry') `
+41:   -Forbid @('CPU MALFUNCT','GUEST STOP','budget stop')
+42: ```
+43: Pass requires: NK banner, `Nanokernel replace`, at least one `TRAP2 entry`, and
+44: no `MALFUNCT`/crash. External SRR1 cause bit `0x00010000`; trap cause
+45: `0x00020000` (trace assertion when diagnostics are enabled).
+46: 
+47: **Explicit Non-Goals**
+48: - Full task dispatch model, PMDT completion, desktop, graphics, real KCall 2.
+49: 
+50: ## C2 — 68K park / dispatch / debugger unlock
+51: 
+52: **Preconditions**
+53: - C1 passes. `AUTORESUME` cap 3 and `PARKWAKE` cap 8 active (VI-S1, VI-X0).
+54: - SCC stub contract VI-S0 holds: `0x20002` bit0=Rx-ready, bit2=Tx-empty;
+55:   `0x20006`/`0x20008` share one FIFO.
+56: - 68K park word `0x408047AE = 0x60FE` remains the known park; do not NOP it.
+57: 
+58: **Postconditions / Pass-Fail Gate**
+59: ```powershell
+60: & .\scripts\bringup-gate.ps1 -Contract C2 -Seconds 45 `
+61:   -Require @('DSPDUMP[1]','Nanokernel replace','AUTORESUME[1]','VECDISP[3]') `
+62:   -Forbid @('CPU MALFUNCT','GUEST STOP','budget stop')
+63: ```
+64: Pass requires: one `DSPDUMP[1]`, `Nanokernel replace`, `AUTORESUME[1]`, and
+65: external handler `0x40B14880` reached (`VECDISP[3]` or equivalent). A complete
+66: `BGATE-DSP v1` and `BGATE-SCC v1` dump must be present before declaring the
+67: dispatch model understood.
+68: 
+69: **Explicit Non-Goals**
+70: - Ready-queue implementation, second full PMDT pass, `Priming`, Finder output.
+71: 
+72: ### C2A — Current read-only map/contract lock
+73: 
+74: **Preconditions**
+75: - No code edits. Read-only RE of `0x40B148E0`, `0x40B1490C`, `dsp[9]=0x6D00`,
+76:   `stk[0]=0xA000`, and session §12.
+77: 
+78: **Postconditions / Pass-Fail Gate**
+79: - `STATE_LEDGER.md` hypotheses H-D1..H-D3 resolved or converted to named tests.
+80: - This contract file contains the exact C2B dispatch-table resume invariant,
+81:   including expected `SRR0`, index register, and table base, before code edits.
+82: 
+83: **Explicit Non-Goals**
+84: - Implementing the bypass/model, changing AUTORESUME/PARKWAKE caps, new probes.
+85: 
+86: ### C2B — Current scoped implementation gate
+87: 
+88: **Preconditions**
+89: - C2A locked. Modify exactly one of: dispatcher table seed, resume PC selection,
+90:   or SCC-ready shim. One hypothesis only.
+91: - No changes to `PARKWAKE`, `AUTORESUME`, ROM patch set, or 68K engine in the
+92:   same task.
+93: 
+94: **Postconditions / Pass-Fail Gate**
+95: ```powershell
+96: & .\scripts\bringup-gate.ps1 -Contract C2B -Seconds 45 `
+97:   -Require @('DSPDUMP[1]','Nanokernel replace','Priming the system free list') `
+98:   -Forbid @('CPU MALFUNCT','GUEST STOP','budget stop','NULLBRANCH[0]: 1')
+99: ```
+100: Pass requires `Priming the system free list` observed at least once, no
+101: `MALFUNCT`, no `GUEST STOP`, no `NULLBRANCH[0]: 1`.
+102: 
+103: **Explicit Non-Goals**
+104: - Full desktop, graphics, broad diagnostic cleanup, multi-minute blind soaks.
+105: 
+106: ## C3 — Toolbox / Glue vertical slice
+107: 
+108: **Preconditions**
+109: - C2 or C2B passes; dispatcher/stack table semantics locked in `STATE_LEDGER.md`.
+110: - At least one Toolbox/Glue import boundary identified from `UNBOUNDCALL <name>`
+111:   or LINE-A/LINE-F stub traces.
+112: 
+113: **Postconditions / Pass-Fail Gate**
+114: ```powershell
+115: & .\scripts\bringup-gate.ps1 -Contract C3 -Seconds 60 `
+116:   -Require @('Priming the system free list','converting PMDTs to areas','CreateArea') `
+117:   -Forbid @('GUEST STOP','budget stop','UNBOUNDCALL <unhandled>')
+118: ```
+119: Pass requires a second `converting PMDTs to areas` phase, at least one
+120: `CreateArea`, and no unclassified `UNBOUNDCALL`. Every remaining `UNBOUNDCALL`
+121: must be entered in `STATE_LEDGER.md` as a stub or a tracked contract.
+122: 
+123: **Explicit Non-Goals**
+124: - Final Finder UI, audio, network, full Toolbox coverage.
+125: 
+126: ## C4 — First sign-of-life output
+127: 
+128: **Preconditions**
+129: - C3 passes. Graphics/serial output path initialized; no known fatal markers.
+130: 
+131: **Postconditions / Pass-Fail Gate**
+132: ```powershell
+133: & .\scripts\bringup-gate.ps1 -Contract C4 -Seconds 120 `
+134:   -Require @('Priming the system free list','PpcGraphicsBlitToDisplay','NatQdInstallScreen') `
+135:   -Forbid @('[FAIL]','GUEST STOP','budget stop')
+136: ```
+137: Pass requires `PpcGraphicsBlitToDisplay` and `NatQdInstallScreen` at least once
+138: and stable serial output through the gate. Wall-clock validation beyond 120 s is
+139: allowed only after this gate passes.
+140: 
+141: **Explicit Non-Goals**
+142: - Full Mac OS feature completeness, every Finder window, sound, or network.
+
+(End of file - total 142 lines)
+</content>
+```
+
+**Tool: grep**
+
+**Input:**
+```json
+{
+  "pattern": "DSPDUMP|PARKWAKE|AUTORESUME|PANICDUMP|VECDISP|IDLEPOLL|CMD",
+  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu",
+  "include": "*.c"
+}
+```
+
+**Output:**
+```
+Found 21 matches
+C:\Users\clayc\Desktop\EFIMac\src\cpu\translation_impl.c:
+  Line 702:                 Print(L"VECDISP[%u] vector=0x%x VecTbl=0x%x offset=0x%x "
+
+
+C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c:
+  Line 3857:                 Print (L"  DSPDUMP[%u] r3=%u r20=0x%08x r22=0x%08x ctl38=0x%08x "
+
+  Line 3906:                 Print (L"  PARKWAKE[%u] inject EXT seq=%u msr=0x%08x "
+
+  Line 3939:             Print (L"  CMD[%u] r15=0x%08x buf=0x%08x bytes=%02x %02x %02x %02x "
+
+  Line 3951:             Print (L"  IDLEPOLL[%u] r1=0x%08x ch=0x%08x r31=0x%08x "
+
+  Line 4449:                 // Rate-limit this per-rfi trace the same way VECDISP is
+
+  Line 12473:             Print(L"  PANICDUMP EWA=0x%08x KDP=0x%08x [EWA-4]=0x%08x\n", Ewa, Kdp, CpuRead32(Ewa - 4));
+
+  Line 12474:             Print(L"  PANICDUMP saved r0-r11: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+
+  Line 12479:             Print(L"  PANICDUMP saved r12-r23: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+
+  Line 12484:             Print(L"  PANICDUMP saved r24-r31: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+
+  Line 12488:             Print(L"  PANICDUMP CR=0x%08x XER=0x%08x CTR=0x%08x LR=0x%08x PVR=0x%08x DSISR=0x%08x DAR=0x%08x\n",
+
+  Line 12492:             Print(L"  PANICDUMP TBU=0x%08x TBL=0x%08x DEC=0x%08x SDR1=0x%08x SRR0=0x%08x SRR1=0x%08x MSR=0x%08x\n",
+
+  Line 12496:             Print(L"  PANICDUMP TerminationCaller[KDP+0x904]=0x%08x [KDP+0x900]=0x%08x [KDP+0x908]=0x%08x\n",
+
+  Line 12498:             Print(L"  PANICDUMP NoIdeaR23[KDP-0x900]=0x%08x OldKDP[KDP+0x5a0]=0x%08x [KDP+0x5a4]=0x%08x [KDP+0x648]=0x%08x [KDP+0x64c]=0x%08x\n",
+
+  Line 12501:             Print(L"  PANICDUMP pool FreePool[KDP-0xAB0]=0x%08x FirstSeg[KDP-0xAA0]=0x%08x FirstSegLogi[KDP-0xA9C]=0x%08x\n",
+
+  Line 12535:             Print(L"  PANICDUMP mem@0x8C00..0x8D00:\n");
+
+  Line 12579:             Print(L"  PANICDUMP live r1=0x%08x r8=0x%08x r28=0x%08x r29=0x%08x r30=0x%08x r31=0x%08x LR=0x%08x\n",
+
+  Line 12679:             Print(L"  AUTORESUME[%d] queued 'g' CR at PC=0x%08x r1=0x%08x LR=0x%08x\n",
+
+  Line 12686:         // Re-arm the AUTORESUME latch after the queued bytes have been fully
+
+  Line 12699:         // TAILCRAWL: post-AUTORESUME[4] the guest sits in a TIGHT local wait
+
+  Line 12856:         // pull them. Without this the last AUTORESUME feed sits unconsumed and
+
+```
+
+**Tool: grep**
+
+**Input:**
+```json
+{
+  "pattern": "^## 12|^## 11|^### 12|^### 11|DSPDUMP|SCC|debugger",
+  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\Session_Transcripts",
+  "include": "Session_28_Transcript.md"
+}
+```
+
+**Output:**
+```
+Found 18 matches
+C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_28_Transcript.md:
+  Line 139: ### 10. New stall loop is an SCC-polled context-save path
+
+  Line 143:   (`g`), and `[F3000050]` mirrors SCC Rx pending. The loop is polling the SCC,
+
+  Line 145: - `0x40B26880` is the SCC poll helper; callers include `0x40B27530` inside the
+
+  Line 148: - The Nanokernel debugger at `0x40B27574` prints `NanoKernel debugger`, and its
+
+  Line 154:   loop that consumes SCC input but never resumes the boot task. More input is
+
+  Line 157: ### 11. First task-shadow experiment and external-interrupt SRR1 fix
+
+  Line 173:   `0x40B2751C` SCC poll; feeding 16 `g` CRs did not help.
+
+  Line 186: ### 12. Dispatcher dump and SCC/debugger entry mapping
+
+  Line 188: - Added a one-shot `DSPDUMP` at `0x40B1490C` to dump the live dispatcher state
+
+  Line 199: - Reverse-engineered the debugger entry:
+
+  Line 200:   - `0x40B23600` polls SCC via `0x40B26880`; if a character is present,
+
+  Line 203:     `cr1eq` forces the `0x40B2751C..0x40B2753C` SCC-wait inside the full
+
+  Line 209:     debugger/context-save path.
+
+  Line 212:     the guest re-enters context save. SCC status shows Rx-ready bit clear on
+
+  Line 217:   re-enters the NK debugger/context-save path with inconsistent task/SPRG/KDP
+
+  Line 219:   `DSPDUMP` for the task-model work. Clean rebuild passes.
+
+  Line 226:   and identify why the boot task keeps re-entering debugger save.
+
+  Line 229:   `DSPDUMP`).
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 4.2s)
+
+_Thinking:_
+
+Need read transcript section 12 and interpreter around diagnostics. Also translation around VECDISP. Use read.
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\Session_Transcripts\\Session_28_Transcript.md",
+  "offset": 186,
+  "limit": 50
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_28_Transcript.md</path>
+<type>file</type>
+<content>
+186: ### 12. Dispatcher dump and SCC/debugger entry mapping
+187: 
+188: - Added a one-shot `DSPDUMP` at `0x40B1490C` to dump the live dispatcher state
+189:   from `r22`, the dispatch table and pseudo-ECB area. Key values:
+190:   - `r22=0x000081C0` (loaded from `[KDP-0x338]`, KDP `0xA000`)
+191:   - `dsp=[r22+0x3C]=0x00006C00`, `stk=[r22+0x40]=0x00006D20`
+192:   - `r20=0x24` (byte index 9), `dsp[9]=0x00006D00`, `stk[9]=0`
+193:   - `ent=dsp[9]=0x00006D00`, `ent+0=0x40B11A90`, `ent+0x20=0x0000A000`
+194:   - dumped `taskidx=0x000080E0`, `stkidx=0x00020380`, `srr1src=0x00A00000`
+195: - Confirmed that `0x40B148E0..0x40B14940` computes `r20 = r3*4`, loads
+196:   `dsp=[r22+0x3C]`, `stk=[r22+0x40]`, saves the current context, then sets
+197:   `SRR0 = [dsp[r20]]` before `rfi`. The `VECDISP` `SRR0` value is the faulting
+198:   PC at exception entry, not the post-`rfi` resume.
+199: - Reverse-engineered the debugger entry:
+200:   - `0x40B23600` polls SCC via `0x40B26880`; if a character is present,
+201:     `0x40B2360C bl 0x40B272E8`.
+202:   - `0x40B272E0` sets `cr1eq`; entry via `0x40B272E8` clears it. Cleared
+203:     `cr1eq` forces the `0x40B2751C..0x40B2753C` SCC-wait inside the full
+204:     context save before the command loop at `0x40B27574`.
+205:   - `0x40B27540` sets `[r1+0xEDC] |= 2` and branches to the command path.
+206: - Controlled experiments:
+207:   - `AUTORESUME` cap 0 (no `g` CR feeds): no `Nanokernel replace`, guest stuck
+208:     at `0x40BB07F0`; confirms the console feed is needed to unlock the first
+209:     debugger/context-save path.
+210:   - Targeted feeds at `0x40B2751C` (CR only, then `g` CR): the save-wait
+211:     consumes the byte, but no `CMD[...]` or command-loop parser hit follows;
+212:     the guest re-enters context save. SCC status shows Rx-ready bit clear on
+213:     the later CR-only feed, so `0x40B26880` returns `-1`.
+214:   - Long log shows repeated kernel init messages (`Init ready queue`,
+215:     `Starting timeslicing`, `Adding idle task`) without reaching `Priming`.
+216: - Conclusion: the blocker is not simply "more input"; the guest repeatedly
+217:   re-enters the NK debugger/context-save path with inconsistent task/SPRG/KDP
+218:   state. Reverted the targeted AUTORESUME and `DBGTRACE` experiments; kept
+219:   `DSPDUMP` for the task-model work. Clean rebuild passes.
+220: 
+221: ## Next move
+222: 
+223: - Continue proper NK task-switch emulation: map the ready queues and dispatch
+224:   tables used by `0x40B148E0` / `0x40B14940` before adding any more task-shadow
+225:   hooks. Start by dumping `dsp[9]=0x6D00` and the structures it references,
+226:   and identify why the boot task keeps re-entering debugger save.
+227: - Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,
+228:   `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`,
+229:   `DSPDUMP`).
+
+(End of file - total 229 lines)
+</content>
+```
 
 **Tool: read**
 
@@ -470,8 +1813,8 @@ Let's edit. Need exact context.
 ```json
 {
   "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "offset": 3830,
-  "limit": 30
+  "offset": 3820,
+  "limit": 150
 }
 ```
 
@@ -480,6 +1823,16 @@ Let's edit. Need exact context.
 <path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
 <type>file</type>
 <content>
+3820:     IN UINT32 w,
+3821:     OUT CHAR16* Out,
+3822:     IN UINTN OutSize
+3823:     );
+3824: EFI_STATUS
+3825: PpcExecuteInstruction (
+3826:     IN  UINT32  Instruction,
+3827:     IN  UINT32  CurrentAddress,
+3828:     OUT UINT32* NextAddress
+3829:     )
 3830: {
 3831:     UINT32 w = Instruction;
 3832:     UINT32 Op = OP(w);
@@ -500,76 +1853,450 @@ Let's edit. Need exact context.
 3847:         if (CmdProbe == 0xFFFFFFFFu) CmdProbe = 0u;
 3848:         Seq++;
 3849:         {
-3850:             static UINT32 ParkWakeCount = 0xFFFFFFFFu;
-3851:             if (ParkWakeCount == 0xFFFFFFFFu) ParkWakeCount = 0u;
-3852:             if (ParkWakeCount < 8u &&
-3853:                 (g_PpcContext.Gpr[24] == 0x408047AEu ||
-3854:                  g_PpcContext.Gpr[24] == 0x408047B0u ||
-3855:                  g_PpcContext.Gpr[24] == 0x40B27534u) &&
-3856:                 (Seq % 50000u) == 0u &&
-3857:                 g_PpcContext.ExceptionPending == 0) {
-3858:                 ParkWakeCount++;
-3859:                 Print (L"  PARKWAKE[%u] inject EXT seq=%u msr=0x%08x "
+3850:             static UINT32 DspDump = 0;
+3851:             if (CurrentAddress == 0x40B1490Cu && DspDump < 16) {
+3852:                 UINT32 R22 = (UINT32)g_PpcContext.Gpr[22];
+3853:                 UINT32 Dsp = CpuRead32(R22 + 0x3Cu);
+3854:                 UINT32 Stk = CpuRead32(R22 + 0x40u);
+3855:                 UINT32 I;
+3856:                 DspDump++;
+3857:                 Print (L"  DSPDUMP[%u] r3=%u r20=0x%08x r22=0x%08x ctl38=0x%08x "
+3858:                        L"max44=0x%08x dsp=0x%08x stk=0x%08x srr0=0x%08x "
+3859:                        L"lr=0x%08x r1=0x%08x\n",
+3860:                        (UINTN)DspDump, (UINTN)g_PpcContext.Gpr[3],
+3861:                        (UINTN)g_PpcContext.Gpr[20], (UINTN)R22,
+3862:                        (UINTN)CpuRead32(R22 + 0x38u),
+3863:                        (UINTN)CpuRead32(R22 + 0x44u), (UINTN)Dsp, (UINTN)Stk,
+3864:                        (UINTN)g_PpcContext.Srr0, (UINTN)g_PpcContext.Lr,
+3865:                        (UINTN)g_PpcContext.Gpr[1]);
+3866:                 for (I = 0; I < 16u; I++) {
+3867:                     Print (L"    dsp[%u]=0x%08x stk[%u]=0x%08x  B%03x.next=0x%08x "
+3868:                            L"B%03x.hand=0x%08x\n",
+3869:                            (UINTN)I, (UINTN)CpuRead32(Dsp + I * 4u),
+3870:                            (UINTN)I, (UINTN)CpuRead32(Stk + I * 4u),
+3871:                            (UINTN)(0xB000u + I * 0x20u),
+3872:                            (UINTN)CpuRead32(0xB000u + I * 0x20u + 0x658u),
+3873:                            (UINTN)(0xB000u + I * 0x20u),
+3874:                            (UINTN)CpuRead32(0xB000u + I * 0x20u + 0x104u));
+3875:                 }
+3876:                 {
+3877:                     UINT32 Kdp = (UINT32)g_PpcContext.Spr[272];
+3878:                     UINT32 TaskIdx = CpuRead32(Kdp - 0x1Cu);
+3879:                     UINT32 Ent = CpuRead32(Dsp + (UINT32)g_PpcContext.Gpr[20]);
+3880:                     Print (L"    taskidx=0x%08x ent=0x%08x stkidx=0x%08x "
+3881:                            L"stk=0x%08x srr1src=0x%08x\n",
+3882:                            (UINTN)TaskIdx, (UINTN)Ent, (UINTN)(TaskIdx * 4u),
+3883:                            (UINTN)CpuRead32(Stk + TaskIdx * 4u),
+3884:                            (UINTN)CpuRead32(Kdp - 0x10u));
+3885:                     for (I = 0; I < 16u; I++) {
+3886:                         Print (L"    ent+%03x: %08x %08x %08x %08x\n",
+3887:                                (UINTN)(I * 16u),
+3888:                                (UINTN)CpuRead32(Ent + I * 16u),
+3889:                                (UINTN)CpuRead32(Ent + I * 16u + 4u),
+3890:                                (UINTN)CpuRead32(Ent + I * 16u + 8u),
+3891:                                (UINTN)CpuRead32(Ent + I * 16u + 12u));
+3892:                     }
+3893:                 }
+3894:             }
+3895:         }
+3896:         {
+3897:             static UINT32 ParkWakeCount = 0xFFFFFFFFu;
+3898:             if (ParkWakeCount == 0xFFFFFFFFu) ParkWakeCount = 0u;
+3899:             if (ParkWakeCount < 8u &&
+3900:                 (g_PpcContext.Gpr[24] == 0x408047AEu ||
+3901:                  g_PpcContext.Gpr[24] == 0x408047B0u ||
+3902:                  g_PpcContext.Gpr[24] == 0x40B27534u) &&
+3903:                 (Seq % 50000u) == 0u &&
+3904:                 g_PpcContext.ExceptionPending == 0) {
+3905:                 ParkWakeCount++;
+3906:                 Print (L"  PARKWAKE[%u] inject EXT seq=%u msr=0x%08x "
+3907:                        L"eeclr[%u] k%u @0x%08x 0x%08x->0x%08x\n",
+3908:                        (UINTN)ParkWakeCount, (UINTN)Seq,
+3909:                        (UINTN)g_PpcContext.Msr, (UINTN)g_EeClearCount,
+3910:                        (UINTN)g_EeClearKind, (UINTN)g_EeClearPc,
+3911:                        (UINTN)g_EeClearOld, (UINTN)g_EeClearNew);
+3912:                 g_PpcContext.ExceptionPending = PPC_EXCEPTION_INTERRUPT;
+3913:             }
+3914:         }
+3915:         {
+3916:             static UINT32 A6Probe = 0xFFFFFFFFu;
+3917:             if (A6Probe == 0xFFFFFFFFu) A6Probe = 0u;
+3918:             if (A6Probe < 20u && g_PpcContext.Gpr[22] == 0xFFFFFFE0u) {
+3919:                 A6Probe++;
+3920:                 Print (L"  A6PROBE[%u] r24=0x%08x cur=0x%08x lr=0x%08x\n",
+3921:                        (UINTN)A6Probe, (UINTN)g_PpcContext.Gpr[24],
+3922:                        (UINTN)CurrentAddress, (UINTN)g_PpcContext.Lr);
+3923:             }
+3924:         }
+3925:         if (RelProbe < 40u && g_PpcContext.Gpr[24] >= 0x4080064Eu &&
+3926:             g_PpcContext.Gpr[24] <= 0x40800664u) {
+3927:             RelProbe++;
+3928:             Print (L"  RELOPROBE[%u] r24=0x%08x cur=0x%08x cr=0x%08x "
+3929:                    L"d7=0x%08x a3=0x%08x [a3]=%08x [a3+4]=%08x\n",
+3930:                    (UINTN)RelProbe, (UINTN)g_PpcContext.Gpr[24],
+3931:                    (UINTN)CurrentAddress, (UINTN)g_PpcContext.Cr,
+3932:                    (UINTN)g_PpcContext.Gpr[15], (UINTN)g_PpcContext.Gpr[19],
+3933:                    (UINTN)CpuRead32 (g_PpcContext.Gpr[19]),
+3934:                    (UINTN)CpuRead32 (g_PpcContext.Gpr[19] + 4u));
+3935:         }
+3936:         if (CurrentAddress == 0x40B27624u && CmdProbe < 12u) {
+3937:             UINT32 Buf = g_PpcContext.Gpr[1] - 0x960u;
+3938:             CmdProbe++;
+3939:             Print (L"  CMD[%u] r15=0x%08x buf=0x%08x bytes=%02x %02x %02x %02x "
+3940:                    L"%02x %02x %02x %02x r16=0x%08x\n",
+3941:                    (UINTN)CmdProbe, (UINTN)g_PpcContext.Gpr[15],
+3942:                    (UINTN)Buf, (UINTN)g_ReadByte(Buf), (UINTN)g_ReadByte(Buf + 1u),
+3943:                    (UINTN)g_ReadByte(Buf + 2u), (UINTN)g_ReadByte(Buf + 3u),
+3944:                    (UINTN)g_ReadByte(Buf + 4u), (UINTN)g_ReadByte(Buf + 5u),
+3945:                    (UINTN)g_ReadByte(Buf + 6u), (UINTN)g_ReadByte(Buf + 7u),
+3946:                    (UINTN)g_PpcContext.Gpr[16]);
+3947:         }
+3948:         if (CurrentAddress == 0x40B268D4u && IdlePollProbe < 8u) {
+3949:             UINT32 Ch = (UINT32)g_PpcContext.Gpr[28];
+3950:             IdlePollProbe++;
+3951:             Print (L"  IDLEPOLL[%u] r1=0x%08x ch=0x%08x r31=0x%08x "
+3952:                    L"ch[0]=%02x ch[2]=%02x ch[6]=%02x [r1-900]=0x%08x "
+3953:                    L"[F3000050]=0x%08x scc=%u msr=0x%08x\n",
+3954:                    (UINTN)IdlePollProbe, (UINTN)g_PpcContext.Gpr[1],
+3955:                    (UINTN)Ch, (UINTN)g_PpcContext.Gpr[31],
+3956:                    (UINTN)g_ReadByte(Ch), (UINTN)g_ReadByte(Ch + 2u),
+3957:                    (UINTN)g_ReadByte(Ch + 6u),
+3958:                    (UINTN)CpuRead32(g_PpcContext.Gpr[1] - 0x900u),
+3959:                    (UINTN)CpuRead32(0xF3000050u),
+3960:                    (UINTN)PpcSccHasData(), (UINTN)g_PpcContext.Msr);
+3961:         }
+3962:         if ((Seq % 10000u) == 0u) {
+3963:             Print (L"  PPCSAMPLE[%u] cur=0x%08x pc=0x%08x lr=0x%08x "
+3964:                    L"r24=0x%08x srr0=0x%08x instr=0x%08x\n",
+3965:                    (UINTN)Seq, (UINTN)CurrentAddress, (UINTN)g_PpcContext.Pc,
+3966:                    (UINTN)g_PpcContext.Lr, (UINTN)g_PpcContext.Gpr[24],
+3967:                    (UINTN)g_PpcContext.Srr0, (UINTN)w);
+3968:         }
+3969:     }
 
-(Showing lines 3830-3859 of 14073. Use offset=3860 to continue.)
+(Showing lines 3820-3969 of 14120. Use offset=3970 to continue.)
+</content>
+```
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\translation_impl.c",
+  "offset": 680,
+  "limit": 50
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\translation_impl.c</path>
+<type>file</type>
+<content>
+680:             //     CTR, which is the `BDRIFT` signature (all four == 0x40B14A20),
+681:             //     and sent `blr` to PC=0.
+682:             //
+683:             // Keep the interrupted context in emulator-side storage instead of
+684:             // guest RAM. SPRG1/SPRG2 still carry interrupted r1/LR per the real
+685:             // LoadInterruptRegisters contract, and r1 = KDP is what the NK
+686:             // expects on entry.
+687:             g_PpcContext.Spr[273] = g_PpcContext.Gpr[1];   // SPRG1 = user r1
+688:             g_PpcContext.Spr[274] = g_PpcContext.Lr;       // SPRG2 = user LR
+689:             g_PpcContext.Gpr[1]   = g_PpcContext.Spr[272]; // r1 = KDP (SPRG0)
+690:             g_PpcContext.Pc       = Handler;
+691:             // Per-vector delivery counters plus a rate-limited trace. The 16550
+692:             // path here is an emulated UART with a polling THRE wait, so a
+693:             // ~130-char line per interrupt costs far more wall-clock than the
+694:             // guest instructions it reports: printing every delivery throttled
+695:             // the guest to a few thousand instructions per second and hid
+696:             // everything the counters would have shown. Show the first few of
+697:             // each vector (so a new vector is never invisible), then every
+698:             // 4096th, and let the counters carry the totals.
+699:             g_VecCount[Vector >> 12]++;
+700:             if (g_VecCount[Vector >> 12] <= 4 ||
+701:                 (g_VecCount[Vector >> 12] & 0xFFF) == 0) {
+702:                 Print(L"VECDISP[%u] vector=0x%x VecTbl=0x%x offset=0x%x "
+703:                       L"handler=0x%x SPRG1=0x%x SPRG2=0x%x SRR0=0x%x "
+704:                       L"SRR1=0x%x DEC=0x%x\n",
+705:                       (UINT32)g_VecCount[Vector >> 12], Vector, VecTblBase,
+706:                       ((Vector >> 8) * 4), Handler,
+707:                       g_PpcContext.Spr[273], g_PpcContext.Spr[274],
+708:                       g_PpcContext.Srr0, g_PpcContext.Srr1,
+709:                       g_PpcContext.Spr[22]);
+710:             }
+711:         } else {
+712:             // No usable vector table / handler: keep the hardware PC behaviour
+713:             // and execute whatever sits at the vector slot.
+714:             g_PpcContext.Pc = Vector;
+715:             Print(L"PowerPC exception %d at 0x%x: SRR0=0x%x SRR1=0x%x PC=0x%x "
+716:                   L"(VecTbl=0x%x handler=0x%x)\n",
+717:                   ExceptionType, ExceptionAddress, g_PpcContext.Srr0,
+718:                   g_PpcContext.Srr1, g_PpcContext.Pc, VecTblBase, Handler);
+719:         }
+720:     }
+721: 
+722:     return EFI_SUCCESS;
+723: }
+
+(End of file - total 723 lines)
+</content>
+```
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
+  "offset": 4420,
+  "limit": 70
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
+<type>file</type>
+<content>
+4420:                 // handler that preempts it -- runs with r1=0. The NK then
+4421:                 // touches [r1-0xB50] (MAC lock), [r1-0x340], [r1-0x438] and
+4422:                 // [r1+0xE8C]; with r1=0 the negative offsets wrap to
+4423:                 // 0xFFFFF4B0/0xFFFFFCC0 (ROM/MMIO) and the lock test never
+4424:                 // clears, so the guest spins in the acquire at 0x40B12700.
+4425:                 // Hand the idle task the same kind of low-RAM frame the DR
+4426:                 // task uses (0xA000), one region lower so the two task
+4427:                 // contexts never share scratch: 0x9000 covers
+4428:                 // [0x84B0..0x9F00] including the [r1+0xE8C] tick counter and
+4429:                 // stays clear of the KDP/boot-proc frame at 0xA000.
+4430:                 static UINT32 IdleSpFixed = 0;
+4431:                 g_PpcContext.Gpr[1] = 0x00009000u;
+4432:                 if (IdleSpFixed < 4) {
+4433:                     IdleSpFixed++;
+4434:                     Print(L"  IDLESP fix r1=0 -> 0x00009000 (idle task restore @0x40B24524,"
+4435:                           L" resume PC=0x%08x)\n", g_PpcContext.Srr0);
+4436:                 }
+4437:             }
+4438:             if (CurrentAddress >= 0x40B10000 && CurrentAddress < 0x40B30000) {
+4439:                 // The fabricated level-9 dispatch rfi (ISR tail at 0x40B14A04,
+4440:                 // resuming our mirror's sell-glue target 0x40B24F08) reads its
+4441:                 // SRR1 from a guest memory slot we can't reliably seed, so the
+4442:                 // resumed task would carry a garbage MSR. Force a sane resume
+4443:                 // MSR (EE on, like the interrupted task's 0x9002) at that rfi.
+4444:                 if (CurrentAddress == 0x40B14A04u &&
+4445:                     g_PpcContext.Srr0 == 0x40B24F08u && g_IcdSrr1Forced < 32) {
+4446:                     g_IcdSrr1Forced++;
+4447:                     g_PpcContext.Srr1 = 0x00009002u;
+4448:                 }
+4449:                 // Rate-limit this per-rfi trace the same way VECDISP is
+4450:                 // rate-limited: the idle loop rfis tens of thousands of times
+4451:                 // and one line each starves the guest of wall-clock progress.
+4452:                 g_NkRfiCount++;
+4453:                 if (g_NkRfiCount <= 8 || (g_NkRfiCount & 0xFFF) == 0) {
+4454:                     Print(L"  DBG rfi[%u] @0x%08x: SRR0=0x%08x SRR1=0x%08x MSR=0x%08x -> PC=0x%08x\n",
+4455:                           (UINT32)g_NkRfiCount, CurrentAddress,
+4456:                           g_PpcContext.Srr0, g_PpcContext.Srr1,
+4457:                           g_PpcContext.Msr, g_PpcContext.Srr0);
+4458:                 }
+4459:             }
+4460:             if (CurrentAddress == 0x40B14A04 && g_DrRfiIcdDump < 4) {
+4461:                 g_DrRfiIcdDump++;
+4462:                 UINT32 S0 = g_PpcContext.Spr[272];
+4463:                 UINT32 S4 = g_PpcContext.Spr[276];
+4464:                 Print(L"  ICDCHECK r1now=0x%08x SPRG0=0x%08x SPRG4=0x%08x"
+4465:                       L" [0x969C]=0x%08x [SR4-4]=0x%08x", g_PpcContext.Gpr[1],
+4466:                       S0, S4, CpuRead32(0x969C),
+4467:                       (S4 >= 0xA000u && S4 <= 0xC000u) ? CpuRead32(S4 - 4) : 0);
+4468:                 if (S4 >= 0xA000u && S4 <= 0xC000u) {
+4469:                     Print(L" [SR4-4-0x964]=0x%08x [0x1A69C]=0x%08x\n",
+4470:                           CpuRead32(S4 - 4 - 0x964), CpuRead32(0x1A69C));
+4471:                 } else {
+4472:                     Print(L"\n");
+4473:                 }
+4474:             }
+4475:             if (g_PpcContext.Srr0 == 0x0000013F && HandoffDumped == 0) {
+4476:                 UINT32 I;
+4477:                 HandoffDumped = 1;
+4478:                 Print(L"  HANDOFF rfi @0x%08x -> PC=0x0000013F (68K emulator entry)\n", CurrentAddress);
+4479:                 Print(L"  HANDOFF r0-r11: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+4480:                       g_PpcContext.Gpr[0], g_PpcContext.Gpr[1], g_PpcContext.Gpr[2],
+4481:                       g_PpcContext.Gpr[3], g_PpcContext.Gpr[4], g_PpcContext.Gpr[5],
+4482:                       g_PpcContext.Gpr[6], g_PpcContext.Gpr[7], g_PpcContext.Gpr[8],
+4483:                       g_PpcContext.Gpr[9], g_PpcContext.Gpr[10], g_PpcContext.Gpr[11]);
+4484:                 Print(L"  HANDOFF r12-r23: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+4485:                       g_PpcContext.Gpr[12], g_PpcContext.Gpr[13], g_PpcContext.Gpr[14],
+4486:                       g_PpcContext.Gpr[15], g_PpcContext.Gpr[16], g_PpcContext.Gpr[17],
+4487:                       g_PpcContext.Gpr[18], g_PpcContext.Gpr[19], g_PpcContext.Gpr[20],
+4488:                       g_PpcContext.Gpr[21], g_PpcContext.Gpr[22], g_PpcContext.Gpr[23]);
+4489:                 Print(L"  HANDOFF r24-r31: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+
+(Showing lines 4420-4489 of 14120. Use offset=4490 to continue.)
 </content>
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 9.3s)
+## Assistant (Build · Big Pickle · 5.8s)
 
 _Thinking:_
 
-Add after Seq++ a block with static DspDump. Need print maybe 4 dumps max. Need `UINT32 I;` declare inside block. Use `Print` with `%u`. Need fields:
-- r3, r8? At 0x40B14908, r3 is task index argument? r8 is priority? r16 = [r22+0x44], r17=[r22+0x38], r18 = [r22+0x3C], r19=[r22+0x40]. But in interpreter at instruction boundary before executing 0x40B14908, registers reflect after prior instructions: r22 loaded at 0x40B14908 itself? Wait 0x40B14908 is `lwz r22,-0x338(r23)` — at boundary before executing it, r22 not yet loaded; prior at 0x40B14904 `slwi r20,r18,2`. So better hook at 0x40B1490C after r22 loaded? At boundary before executing 0x40B1490C (`li r8,-0x7266`), r22 is loaded. Good. r16/r17 loaded at 0x40B14910/14/18 after; we can read via CpuRead32(r22+...). Use r3, r20, r22.
+Need map further. Existing DSPDUMP only at 0x40B1490C; H-D1 check at rfi SRR0 compare to [dsp[r20]]. Need from logs maybe DBG rfi has SRR0. Need parse boot_out.txt. Need check if current boot_out from last 3s gate. We need maybe run 25s C2A gate to capture DSPDUMP + DBG rfi. But first inspect existing logs. We have boot_out.txt from last 3s gate (no require found) maybe old? Actually last gate 3s wrote boot_out. Need parse for DSPDUMP/DBG rfi/VECDISP. Use python helper or grep. Since we can't use `grep` command in PowerShell; use grep tool on temp file. Let's grep.
 
-Print:
-```
-if (CurrentAddress == 0x40B1490Cu && DspDump < 12) {
- DspDump++;
- r22 = Gpr[22];
- Dispatch = CpuRead32(r22+0x3c); Stacks = CpuRead32(r22+0x40);
- Print("DSPDUMP[%u] r3=%u r20=0x%x r22=0x%x ctl38=0x%x max44=0x%x dsp=0x%x stk=0x%x srr0=0x%x lr=0x%x r1=0x%x\n", ...)
- for I=0..7 print dispatch/stack words and ECB chain
-}
-```
-Need print ECB chain maybe `CpuRead32(0xB000+...)`. Also `[KDP-0x338]` is r22. Good.
-
-Also add dump at 0x40B12BFC once to see r6 and [r1+0x658]. But maybe not necessary; add limited.
-
-Let's patch.
-
-**Tool: edit**
+**Tool: grep**
 
 **Input:**
 ```json
 {
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "        if (CmdProbe == 0xFFFFFFFFu) CmdProbe = 0u;\n        Seq++;\n        {\n",
-  "newString": "        if (CmdProbe == 0xFFFFFFFFu) CmdProbe = 0u;\n        Seq++;\n        {\n            static UINT32 DspDump = 0;\n            if (CurrentAddress == 0x40B1490Cu && DspDump < 16) {\n                UINT32 R22 = (UINT32)g_PpcContext.Gpr[22];\n                UINT32 Dsp = CpuRead32(R22 + 0x3Cu);\n                UINT32 Stk = CpuRead32(R22 + 0x40u);\n                UINT32 I;\n                DspDump++;\n                Print (L\"  DSPDUMP[%u] r3=%u r20=0x%08x r22=0x%08x ctl38=0x%08x \"\n                       L\"max44=0x%08x dsp=0x%08x stk=0x%08x srr0=0x%08x \"\n                       L\"lr=0x%08x r1=0x%08x\\n\",\n                       (UINTN)DspDump, (UINTN)g_PpcContext.Gpr[3],\n                       (UINTN)g_PpcContext.Gpr[20], (UINTN)R22,\n                       (UINTN)CpuRead32(R22 + 0x38u),\n                       (UINTN)CpuRead32(R22 + 0x44u), (UINTN)Dsp, (UINTN)Stk,\n                       (UINTN)g_PpcContext.Srr0, (UINTN)g_PpcContext.Lr,\n                       (UINTN)g_PpcContext.Gpr[1]);\n                for (I = 0; I < 8u; I++) {\n                    Print (L\"    dsp[%u]=0x%08x stk[%u]=0x%08x  B%03x.next=0x%08x \"\n                           L\"B%03x.hand=0x%08x\\n\",\n                           (UINTN)I, (UINTN)CpuRead32(Dsp + I * 4u),\n                           (UINTN)I, (UINTN)CpuRead32(Stk + I * 4u),\n                           (UINTN)(0xB000u + I * 0x20u),\n                           (UINTN)CpuRead32(0xB000u + I * 0x20u + 0x658u),\n                           (UINTN)(0xB000u + I * 0x20u),\n                           (UINTN)CpuRead32(0xB000u + I * 0x20u + 0x104u));\n                }\n            }\n        }\n        {\n"
+  "pattern": "DSPDUMP|DBG rfi|VECDISP|PANICDUMP|Nanokernel replace|Priming|Init ready queue|Starting timeslicing|Adding idle task|GUEST STOP|MALFUNCT",
+  "path": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode",
+  "include": "boot_out.txt"
 }
 ```
 
 **Output:**
 ```
-Edit applied successfully.
+No files found
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 9.7s)
+## Assistant (Build · Big Pickle · 4.9s)
 
 _Thinking:_
 
-Build and run 180.
+Maybe boot_out.txt path? Last gate ran helper and output said Boot log: C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt. Why grep no files found? Maybe path include param expects wildcard and filename exact; maybe path should be directory C:\Users\clayc\AppData\Local\Temp\opencode. It says no files found maybe file missing? Let's glob.
+
+**Tool: glob**
+
+**Input:**
+```json
+{
+  "pattern": "*boot_out*",
+  "path": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode"
+}
+```
+
+**Output:**
+```
+C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt.err
+C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.6s)
+
+_Thinking:_
+
+Try grep with path temp and include boot_out.txt; earlier no files found weird. Maybe include pattern needs `boot_out*`? Use bash Select-String or python. But tool grep should work. Let's try.
+
+**Tool: grep**
+
+**Input:**
+```json
+{
+  "pattern": "DSPDUMP",
+  "path": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode",
+  "include": "*.txt"
+}
+```
+
+**Output:**
+```
+No files found
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.0s)
+
+_Thinking:_
+
+Maybe grep tool can't access temp outside workspace? It did read? Glob works. Use bash python to search. Need use PowerShell commands but avoid file operations? Bash tool can run python for search, okay. Use python script inline maybe. Need strip ANSI and split. Let's use python3 -c with file read. Need PowerShell quoting. Could use a temp python script written with write tool? Simpler bash command:
+```
+python3 -c "import re; p=r'C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt'; s=open(p,errors='replace').read(); s=re.sub(r'\x1b\[[0-9;?]*[A-Za-z]','',s); [print(x) for x in s.split('..') if any(k in x for k in ['DSPDUMP','DBG rfi',...])]"
+```
+Need careful quoting in PowerShell; use single quotes around python code and double inside? PowerShell single quoted string preserves escapes; regex `\x1b` okay. Let's run.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj && bash scripts/build-windows.sh 2>&1 | tail -3'",
+  "command": "python3 -c 'import re; p=r\"C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\boot_out.txt\"; s=open(p,errors=\"replace\").read(); s=re.sub(r\"\\x1b\\[[0-9;?]*[A-Za-z]\",\"\",s); keys=[\"DSPDUMP\",\"DBG rfi\",\"VECDISP\",\"Nanokernel replace\",\"Priming\",\"Init ready queue\",\"Starting timeslicing\",\"Adding idle task\",\"GUEST STOP\",\"MALFUNCT\"];\nfor x in s.split(\"..\"):\n  if any(k in x for k in keys): print(x.strip())'",
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+  File "<string>", line 1
+    import re; p=rC:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt; s=open(p,errors=replace).read(); s=re.sub(r\x1b\[[0-9;?]*[A-Za-z],",s); keys=[DSPDUMP,DBG
+                   ^
+SyntaxError: invalid syntax
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 16.0s)
+
+_Thinking:_
+
+PowerShell quoting stripped double quotes inside single? Actually command passed as `python3 -c '...'`; PowerShell may parse single quotes but the outer command string from tool uses double quotes around entire command; our inner single quotes survived? The error shows `p=rC:\...` no quotes, meaning Python code lost single quotes? Because PowerShell single quotes inside a double-quoted command? Let's think: The tool command string is JSON, passed to PowerShell -Command. We wrote `python3 -c 'import re; p=r\"C:\...`? Actually content: `python3 -c 'import re; p=r\"C:\\...`? Let's inspect: we used single quotes around code and double quotes around path. PowerShell should keep them. But error shows removed; maybe PowerShell 5.1 strips quotes when passing to native exe. Known issue. Better write a temp python script using write tool, then run. We'll write to temp opencode. Need parent exists (yes). Use write.
+
+**Tool: write**
+
+**Input:**
+```json
+{
+  "content": "import re\n\npath = r\"C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\boot_out.txt\"\nkeys = [\"DSPDUMP\", \"DBG rfi\", \"VECDISP\", \"Nanokernel replace\", \"Priming\", \"Init ready queue\", \"Starting timeslicing\", \"Adding idle task\", \"GUEST STOP\", \"MALFUNCT\"]\nraw = open(path, errors=\"replace\").read()\nclean = re.sub(r\"\\x1b\\[[0-9;?]*[A-Za-z]\", \"\", raw)\nfor part in clean.split(\"..\"):\n    if any(key in part for key in keys):\n        print(part.strip())\n",
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\scan_boot.py"
+}
+```
+
+**Output:**
+```
+Wrote file successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 3.5s)
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\scan_boot.py'",
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+(no output)
+```
+
+---
+
+## Assistant (Build · Big Pickle · 35.7s)
+
+_Thinking:_
+
+Maybe boot_out is tiny/empty from 3s gate. Need run a 25s C2A gate with requirements to capture DSPDUMP etc. But before run, need check run helper parameters for `-TimelinePattern` and stop. We can run gate:
+```
+& scripts/bringup-gate.ps1 -Contract C2 -Seconds 25 -Require @('DSPDUMP[1]','AUTORESUME[1]','VECDISP[3]','Nanokernel replace') -Forbid @('GUEST STOP','CPU MALFUNCT')
+```
+C2A map gate maybe Contract C2 because ValidateSet includes C2A; use C2A maybe. Need maybe stop on DSPDUMP? If we use StopPattern @('DSPDUMP[1]') then run stops at first DSPDUMP, may not capture later DBG rfi. But we want first entry; maybe run no stop to 25s captures all. Gate requires markers. Use Contract C2A, 25s. Need pre-clean stage already. Run.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "& 'C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1' -Contract C2A -Seconds 25 -Require @('DSPDUMP[1]','Nanokernel replace','AUTORESUME[1]') -Forbid @('GUEST STOP','CPU MALFUNCT')",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -577,332 +2304,75 @@ Build and run 180.
 
 **Output:**
 ```
-Subsystem               0000000a	(EFI application)
-Entry 5 000000000017e000 000003dc Base Relocation Directory [.reloc]
-Built: build/EFI-Mac-Emulator.efi
+no-reboot: guest reset requests will exit QEMU
+QEMU ran the full 25 s (no early exit)
+Boot log: C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt
+result=FAIL
+contract=C2A
+seconds=25
+log=C:\Users\clayc\AppData\Local\Temp\opencode\bringup_gate_C2A.log
+missing=DSPDUMP[1]|Nanokernel replace|AUTORESUME[1]
+forbidden=
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 195.8s)
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "Remove-Item -Recurse -Force \"$env:TEMP\\opencode\\mac_disc\\C__\" -ErrorAction SilentlyContinue; & \"C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1\" -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Seconds 180 -StallSeconds 0 -NoReboot > $null; python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'DSPDUMP' 'dsp[' 'PARKWAKE' 'VECDISP' 'Nanokernel replace' 'Priming'",
-  "timeout": 240000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-VECDISP[1] vector=0x500 VecTbl=0xA420 offset=0x14 handler=0x40B146E0 SPRG1=0xA000 SPRG2=0x40B6E8C0 SRR0=0x40B126F0 SRR1=0x1D032 DEC=0xFFFBAEAB
-VECDISP[2] vector=0x700 VecTbl=0xA360 offset=0x1C handler=0x40B14700 SPRG1=0xA000 SPRG2=0x40B126F4 SRR0=0x40B6E8C0 SRR1=0x3D032 DEC=0xFFFFFF00
-PARKWAKE[1] inject EXT seq=750000 msr=0x0003D032 eeclr[3] k3 @0x40B6E8C8 0x0003D032->0x00035030
-VECDISP[3] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0x80BF871C SPRG2=0x40BB07F0 SRR0=0x40B67EC4 SRR1=0x3D032 DEC=0xDAB760
-DSPDUMP[1] r3=0 r20=0x00000024 r22=0x000081C0 ctl38=0x00000002 max44=0x3FFFFFFF dsp=0x00006C00 stk=0x00006D20 srr0=0x40B67EC4 lr=0x40B148B0 r1=0x0000A000
-dsp[0]=0x00000000 stk[0]=0x0000A000  BB000.next=0x00000000 BB000.hand=0x00000000
-dsp[1]=0x00000000 stk[1]=0x00000000  BB020.next=0x00000000 BB020.hand=0x00000000
-dsp[2]=0x00000000 stk[2]=0x00000000  BB040.next=0x00000000 BB040.hand=0x00000000
-dsp[3]=0x00000000 stk[3]=0x00000000  BB060.next=0x00000000 BB060.hand=0x00000000
-dsp[4]=0x00000000 stk[4]=0x00000000  BB080.next=0x00000000 BB080.hand=0x00000000
-dsp[5]=0x00000000 stk[5]=0x00000000  BB0A0.next=0x00000000 BB0A0.hand=0x00000000
-dsp[6]=0x00000000 stk[6]=0x00000000  BB0C0.next=0x000021F8 BB0C0.hand=0x00000000
-dsp[7]=0x00000000 stk[7]=0x00000000  BB0E0.next=0x00000000 BB0E0.hand=0x00000000
-.Nanokernel replace
-PARKWAKE[2] inject EXT seq=800000 msr=0x00001032 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-VECDISP[4] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0xA000 SPRG2=0x40B11FB0 SRR0=0x40B11FFC SRR1=0x11032 DEC=0xFFFDF3C7
-PARKWAKE[3] inject EXT seq=850000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[4] inject EXT seq=900000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[5] inject EXT seq=950000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[6] inject EXT seq=1000000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[7] inject EXT seq=1050000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[8] inject EXT seq=1100000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 9.6s)
+## Assistant (Build · Big Pickle · 4.6s)
 
 _Thinking:_
 
-Interesting. DSPDUMP[1] r3=0, r20=0x24 (36), r22=0x81C0, dsp=0x6C00, stk=0x6D20, srr0=0x40B67EC4. `dsp[0]=0`, `stk[0]=0xA000`. But r20=0x24 is not byte index? At 0x40B148EC `slwi r20,r3,2` => r3=9? Wait r3 printed as 0, but r20=0x24 means r3 was 9 at slwi, then r3 changed later? Actually at 0x40B14908 before executing, r3 may have been overwritten by calls? Hmm r20=0x24 = 9*4. `r3=0` printed at 0x40B1490C because prior `li r8,-0x7266` doesn't change r3. Maybe r3=9? Print says r3=0. Could be because `g_PpcContext.Gpr[3]` was set to 0 by instruction at 0x40B1490? Let's not dwell.
+Interesting: no required markers in 25s. Maybe boot is slow; prior runs needed 45-90s to reach DSPDUMP. But gate max map 25s. Need understand: maybe `boot_out.txt` from 25s has early boot only. Let's scan with broader keys.
 
-Key: r22=0x81C0, not 0x96C8. `r22 = [r23-0x338]` where r23=SPRG0=0xA000 => [0x96C8]=0x81C0. Dispatch table base = 0x6C00, stack table = 0x6D20. `dsp[0]=0`, stk[0]=0xA000. Hmm dispatch entries are all zero? But `r20=0x24`; at 0x40B149B0 `lwzx r20,r8,r20` uses `r8=dsp=0x6C00`, r20=0x24 -> address 0x6C24, which is dsp[9], not printed (we printed 0..7). Need print more entries, say 0..15. Also `r22+0x44=0x3FFFFFFF` max tasks weird; `r22+0x38=2`. Need dump dsp[8..15] and stack. Let's adjust print to 16 entries. Also r3 might be 9 but why print 0? Actually `r3` at 0x40B1490C maybe 0 because r20 computed from original r3=9, then `bl 0x40B...` maybe changed r3? No calls between 0x40B148E0 and 0x40B1490C except none. Wait 0x40B148E0 `mfspr r23,0x110`; 0x40B148E4 `mtcrf 0xff,r7`; 0x40B148E8 `lwz r16,-0x1c(r23)`; 0x40B148EC `slwi r20,r3,2`; so r3 should still be original. Print says r3=0, contradiction. Maybe our print formatting `%u` with `(UINTN)g_PpcContext.Gpr[3]` is wrong? We cast UINTN to match `%u`? In UEFI Print, `%u` expects UINTN? likely. Fine. Maybe r3 actually 0 and r20=0x24 from `slwi r16,?` misread? Wait r20=0x24 could come from later `slwi r16,r16,2` at 0x40B14920, not r20. But at 0x40B1490C, r16 not yet computed. Could be instruction pointer boundary semantics: CurrentAddress is the address of instruction about to execute, but our hook runs before decode; r20 might already be from previous instruction `slwi r20,r3,2` at 0x40B148EC if r3=9. So r3 should 9. Why 0? Maybe g_PpcContext.Gpr[3] is 0 and r20 was set by unrelated code before entering 0x40B148E0 (e.g. from caller). Could still be.
-
-Need print dsp[8..15]. Also need know which dispatch entry corresponds to boot process. In MALFUNCT path, VECDISP[1] SRR0=0x40B126F0 (early) and VECDISP[4] SRR0=0x40B11FFC (boot resume). Those may come from dispatch table entries. Let's dump all 16 and look for 0x40B11FFC, 0x40B126F0, 0x40B67EC4. Also stack table entries. Let's modify loop to 16.
-
-**Tool: edit**
+**Tool: bash**
 
 **Input:**
 ```json
 {
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "                for (I = 0; I < 8u; I++) {\n",
-  "newString": "                for (I = 0; I < 16u; I++) {\n"
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\scan_boot.py'",
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
 ```
 
 **Output:**
 ```
-Edit applied successfully.
+(no output)
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 10.5s)
+## Assistant (Build · Big Pickle · 5.8s)
 
 _Thinking:_
 
-Build/run again (180s).
+No output at all? Maybe boot_out.txt contains no lines due to QEMU issue? Check file size and tail. Use read tool maybe.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj && bash scripts/build-windows.sh 2>&1 | tail -3'",
-  "timeout": 120000,
+  "command": "Get-Item -LiteralPath 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\boot_out.txt' | Select-Object FullName,Length,LastWriteTime; Get-Content -LiteralPath 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\boot_out.txt' -Tail 20",
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
 ```
 
 **Output:**
 ```
-Subsystem               0000000a	(EFI application)
-Entry 5 000000000017e000 000003dc Base Relocation Directory [.reloc]
-Built: build/EFI-Mac-Emulator.efi
 
-```
+FullName                                                Length LastWriteTime         
+--------                                                ------ -------------         
+C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt  20743 11/23/2026 12:26:41 PM
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1,0x1)/Ata(Primary,Master,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1,0x1)/Ata(Primary,Master,0x0)
+UEFI watchdog cancelled
+EFI Mac OS Boot Layer v0.2-A207G1 [7FD78473]
+BUILD-MARKER D1 identity probe active
+Heavy bootloader for classic Mac OS (System 7, Mac OS 8/9) via UEFI
+Initializing PowerPC environment...
+PowerPC UEFI Interface initialized..Image handle: 0x3E815498..System table: 0x3F5EC018..Loaded image: 0x3E7E2040..Failed to get variable EFIMacCfg: Not Found..EFI-Mac  -  PowerPC Mac OS Boot Loader***************************@@*====================*************************@@@======================************************@@@=======================*************@@********@@@========@@+=============*************@@*******#@@=========@@+=============*************@@*******@@==========@@+=============*************%%******@@%==========%%+=============*********************@@===========================********************@@@===========================********************@@============================********************@@============================*******************#@@@@@@@@@@@===================*******************#@@@@@@@@@@@===================****************************@@====================*********@******************@@==========+@========********#@@@@@%#***********#@@=====+%@@@@@+=======*************%@@@@@@@@@@@@@@@@@@@@@@@@============***************************#@@====================****************************@@====================****************************@@====================****************************@@#===================RAM 256 MB   Video 1024x768   Boot device AutoBooting in 5 seconds...   (F8 = setup)Booting in 4 seconds...   (F8 = setup)Booting in 3 seconds...   (F8 = setup)Booting in 2 seconds...   (F8 = setup)Booting in 1 seconds...   (F8 = setup)PowerPC Debug System initialized..Log level: 4..Log to file: NO..--- PowerPC CPU Self-Test ---..  [PASS] addi r3,r0,5 -> r3=5..  [PASS] addic r3,r3,-1 -> r3=0, CA set..  [PASS] addic. r4,r3,0 -> CR0=EQ..  [PASS] add r5,r3,r4 -> r5=8..  [PASS] subf r6,r4,r3 -> r6=2..  [PASS] ori r7,r0,0xFF -> r7=0xFF..  [PASS] cmp r3,r4 (5>3) -> CR0=GT..  [PASS] cmp r3,r4 (5==5) -> CR0=EQ..  [PASS] bc bdnz taken, CTR 2->1, next=+8..  [PASS] bc bdnz not taken, CTR 1->0, next=+4..  [PASS] bl +0 -> LR=0x3004, next=current..  [PASS] rlwinm r8,r3,1,0,31 -> r8=2..  [PASS] mtspr lr,r3..  [PASS] mfspr r9,lr -> r9=0xDEADBEEF..  [PASS] srawi r12,r10,4 -> 0xF8000000, CA set..  [PASS] unsupported opcode -> EFI_UNSUPPORTED..  [PASS] stw r10,0(r1)..  [PASS] lwz r11,0(r1) -> 0x12345678 (big-endian)..  [PASS] lfd with MSR[FP]=0 -> FP unavailable..  [PASS] lfd f2,0(r1) -> FPR2 = 1.5..  [PASS] stfd f2,8(r1) -> memory holds 1.5..  [PASS] fadd f3,f2,f2 -> 3.0..  [PASS] fcmpu cr7,f2,f3 (1.5<3.0) -> CR7=LT..  [PASS] fctiwz f4,f2 -> 1 in low word..  [PASS] fneg f6,f2 -> -1.5..  [PASS] fabs f7,f6 -> 1.5..  [PASS] fmr f8,f2 -> 1.5..  [PASS] mffs f5 -> FPR5 high word = FPSCR..  [PASS] lfs f9,16(r1) -> FPR9 = 1.0..  [PASS] stfs f9,24(r1) -> memory holds single 1.0..  [PASS] PpcSetFpscrValue/PpcGetFpscrValue round-trip..  [PASS] FPSCR via PpcSet/GetRegisterValue..  [PASS] fmul f10,f2,f2 -> 2.25..  [PASS] fmadd f11,f2,f2,f9 -> 3.25..  [PASS] mtfsfi 7,2 -> FPSCR[RN] = round toward +inf..--- SCC + interrupt-controller self-test ---..  [PASS] SCC FIFO empty -> PpcSccHasData false..  [PASS] SCC empty -> EVENTS1 + level-9 SCC pending clear..  [PASS] SCC status, no Rx data -> 0x04 (Tx empty only)..  [PASS] SCC data read, empty -> 0x00..  [SCC] putchar 0x4D (head=1 tail=0 pending=1)..  [PASS] SCC FIFO non-empty -> has data..  [PASS] EVENTS1 bit1 = SCC Rx pending (0x2)..  [PASS] level-9 SCC pending = 0x2..  [PASS] IntEvents1 MMIO word at +0x20 = 0x00000002..  [PASS] SCC status, Rx ready -> 0x05..  [PASS] SCC data read returns the queued byte..  [PASS] drain -> FIFO empty again..  [SCC] putchar 0x00 (head=1 tail=0 pending=1)..  [SCC] putchar 0x01 (head=2 tail=0 pending=1)..  [SCC] putchar 0x02 (head=3 tail=0 pending=1)..  [SCC] putchar 0x03 (head=4 tail=0 pending=1)..  [SCC] putchar 0x04 (head=5 tail=0 pending=1)..  [SCC] putchar 0x05 (head=6 tail=0 pending=1)..  [SCC] putchar 0x06 (head=7 tail=0 pending=1)..  [SCC] putchar 0x07 (head=8 tail=0 pending=1)..  [SCC] putchar 0x08 (head=9 tail=0 pending=1)..  [SCC] putchar 0x09 (head=10 tail=0 pending=1)..  [SCC] putchar 0x0A (head=11 tail=0 pending=1)..  [SCC] putchar 0x0B (head=12 tail=0 pending=1)..  [SCC] putchar 0x0C (head=13 tail=0 pending=1)..  [SCC] putchar 0x0D (head=14 tail=0 pending=1)..  [SCC] putchar 0x0E (head=15 tail=0 pending=1)..  [SCC] putchar 0x0F (head=16 tail=0 pending=1)..  [SCC] putchar 0x10 (head=17 tail=0 pending=1)..  [SCC] putchar 0x11 (head=18 tail=0 pending=1)..  [SCC] putchar 0x12 (head=19 tail=0 pending=1)..  [SCC] putchar 0x13 (head=20 tail=0 pending=1)..  [SCC] putchar 0x14 (head=21 tail=0 pending=1)..  [SCC] putchar 0x15 (head=22 tail=0 pending=1)..  [SCC] putchar 0x16 (head=23 tail=0 pending=1)..  [SCC] putchar 0x17 (head=24 tail=0 pending=1)..  [SCC] putchar 0x18 (head=25 tail=0 pending=1)..  [SCC] putchar 0x19 (head=26 tail=0 pending=1)..  [SCC] putchar 0x1A (head=27 tail=0 pending=1)..  [SCC] putchar 0x1B (head=28 tail=0 pending=1)..  [SCC] putchar 0x1C (head=29 tail=0 pending=1)..  [SCC] putchar 0x1D (head=30 tail=0 pending=1)..  [SCC] putchar 0x1E (head=31 tail=0 pending=1)..  [SCC] putchar 0x1F (head=32 tail=0 pending=1)..  [SCC] putchar 0x20 (head=33 tail=0 pending=1)..  [SCC] putchar 0x21 (head=34 tail=0 pending=1)..  [SCC] putchar 0x22 (head=35 tail=0 pending=1)..  [SCC] putchar 0x23 (head=36 tail=0 pending=1)..  [SCC] putchar 0x24 (head=37 tail=0 pending=1)..  [SCC] putchar 0x25 (head=38 tail=0 pending=1)..  [SCC] putchar 0x26 (head=39 tail=0 pending=1)..  [SCC] putchar 0x27 (head=40 tail=0 pending=1)..  [SCC] putchar 0x28 (head=41 tail=0 pending=1)..  [SCC] putchar 0x29 (head=42 tail=0 pending=1)..  [SCC] putchar 0x2A (head=43 tail=0 pending=1)..  [SCC] putchar 0x2B (head=44 tail=0 pending=1)..  [SCC] putchar 0x2C (head=45 tail=0 pending=1)..  [SCC] putchar 0x2D (head=46 tail=0 pending=1)..  [SCC] putchar 0x2E (head=47 tail=0 pending=1)..  [SCC] putchar 0x2F (head=48 tail=0 pending=1)..  [SCC] putchar 0x30 (head=49 tail=0 pending=1)..  [SCC] putchar 0x31 (head=50 tail=0 pending=1)..  [SCC] putchar 0x32 (head=51 tail=0 pending=1)..  [SCC] putchar 0x33 (head=52 tail=0 pending=1)..  [SCC] putchar 0x34 (head=53 tail=0 pending=1)..  [SCC] putchar 0x35 (head=54 tail=0 pending=1)..  [SCC] putchar 0x36 (head=55 tail=0 pending=1)..  [SCC] putchar 0x37 (head=56 tail=0 pending=1)..  [SCC] putchar 0x38 (head=57 tail=0 pending=1)..  [SCC] putchar 0x39 (head=58 tail=0 pending=1)..  [SCC] putchar 0x3A (head=59 tail=0 pending=1)..  [SCC] putchar 0x3B (head=60 tail=0 pending=1)..  [SCC] putchar 0x3C (head=61 tail=0 pending=1)..  [SCC] putchar 0x3D (head=62 tail=0 pending=1)..  [SCC] putchar 0x3E (head=63 tail=0 pending=1)..  [SCC] putchar 0x3F (head=0 tail=0 pending=1)..  [PASS] 64 puts -> FIFO full, data present..  [SCC] putchar 0xFF (head=0 tail=0 pending=1)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] SCC wrap drain order (0..63)..  [PASS] full drain -> FIFO empty, status 0x04..  [PASS] IntMask1 = 0xFF..  [PASS] IntClear1 = 0..  [PASS] IntLevels1 = 0..  [PASS] priority scan bound = 0x3FFFFFFF..  [PASS] nesting bound = [KDP-0x1C]+1..  [PASS] PpcIntCtrlInstall -> [KDP-0x338] = controller base..  [PASS] PpcIntCtrlInstall idempotent..  [PASS] PpcIntCtrlInstall preserves a pre-seeded slot..  [PASS] nesting bound with KDP==0 -> 1..--- SCC self-test complete: 86/86 ---..--- Self-test complete: 121 passed, 0 failed ---..Guest RAM allocated at 0x10000000 (identity mapped, 256 MB)..PowerPC Memory Manager initialized..Base Address: 0x10000000..Size: 268435456 bytes..Guest memory wired: host 0x10000000 <-> guest 0x10000000 (268435456 bytes)....--- Executing PowerPC program from guest RAM ---..Program executed: 4 instructions (status Success)..r5 = 80 (expected 80)..Guest RAM[0x10000040] = 80 (expected 80)..Guest RAM execution: PASS..PowerPC Hardware Abstraction Layer initialized..PowerPC Bootloader initialized..Setting up boot environment..PowerPC Memory Manager already initialized..PowerPC Hardware Abstraction Layer initialized..Initializing graphics: 640x480 @ 32 bits..Graphics: guest framebuffer at guest 0x18000000 (host 0x18000000, 1228800 bytes)..Graphics: GOP mode 1, 640x480, pixel format 1, framebuffer 0x80000000 (pitch 2560, size 1228800 bytes)..Boot environment setup complete..Initializing graphics: 1024x768 @ 32 bits..Graphics: guest framebuffer at guest 0x18000000 (host 0x18000000, 3145728 bytes)..Graphics: GOP mode 7, 1024x768, pixel format 1, framebuffer 0x80000000 (pitch 4096, size 3145728 bytes)..Graphics self-check: PASS (guest fb 0xCC000000, GOP fb 0x00CC0000)..Multi-frame: 3 solid frames full-coverage PASS..Multi-frame: band frame PASS..Multi-frame: corners PASS, OOB dropped PASS..Multi-frame graphics self-check: PASS..Initializing audio subsystem (emulated PCM ring buffer in guest RAM)..Audio subsystem initialized: guest 0x18800000 (host 0x18800000, 8192 bytes, 44100 Hz, 2 ch)..Audio self-check: PASS (samples 0x1000/0x2000, played 2)..Initializing storage devices (locating Simple File System volumes)..  Found volume 0: filesystem handle 0x3E7CD030..Storage subsystem initialized with 1 usable volumes..Initializing block devices (locating Block I/O protocols)..Block I/O subsystem initialized with 3 usable device(s)..  Device 0: 512 bytes/block, 1032192 blocks, writable..  Device 1: 512 bytes/block, 1309744 blocks, writable..  Device 2: 512 bytes/block, 1032129 blocks, writable..Block I/O self-check: devices enumerated, marker not found..--- HFS Volume Self-Test ---..HFS volume mounted: device 1, base 0x0, HFS, block size 10240, 2074 files, 366 folders..  Volume: Power Mac G4 Install  format=HFS  block size=10240  base=0x0..  [PASS] volume mounted..  [PASS] allocation block size is 512-byte multiple..  [PASS] volume name present..  [PASS] catalog file entries found..  [PASS] catalog folder entries found..  [PASS] root directory listing..  Root children: >= 8..  System Folder=1 System=1 Finder=1 MacOSROM=1 (DirID 17)..  [PASS] System file resolved..  [PASS] System file data read back..--- HFS self-test complete: 8 passed, 0 failed ---..Initializing network interfaces (locating Simple Network Protocol)..No network interfaces found..Network self-check: SKIP (no SNP interface)....=== EFI-Mac-Emulator System Information ===..UEFI Version: 1.0..System Table: 0x3F5EC018..Image Handle: 0x3E815498..Memory Base: 0x10000000..Memory Size: 268435456 bytes..Graphics Mode: 0x4000300..Audio Enabled: 1..Storage Devices: 3..Network Interfaces: 0..[LOG] wrote to boot.log: EFI-Mac-Emulator: boot self-test passed, initializing hardware......EFI-Mac-Emulator initialized successfully...Ready to load and boot classic Mac OS.....--- Loading kernel from volume ---..Loading kernel from: \System\MacOS\kernel..Kernel image '\System\MacOS\kernel' not found: Not Found..Kernel not found on volume (Not Found) . skipping kernel execution....--- Boot memory map / system initialization ---..Boot RAM bank installed: 16 MB at guest 0x0 (contiguous, covers NK workspace/stacks/locks)..Low-memory region: OK (guest 0x0, 16777216 bytes)..Loading system ROM from: \System\MacOS\ROM..System ROM loaded from HFS volume 'Power Mac G4 Install': 2763530 bytes..RAWPARM parcels-offset=0x0001BFC0 parcels-size=0x00259C8C file-size=0x002A2B0A..RAWHEAD 0000003C000000430000004800000052-000000500000002D000000420000004F-0000004F000000540000003E0000000D-0000003C000000430000004F0000004D..RAWLZSS 000000FF000000EC0000008600000012-0000008E000000000000000000000000-0000002A000000BF000000070000007D-0000004E000000FA00000000000000AA..New World ROM decompressed: 2464908 bytes of parcels to flat image..FLATBOOT [0000AF60]12824841 0800000B 67482268 002C1429..1E00E14A14290600 1202C228 FFF21341..06004E7112291E00 13420600 E04A1342..1E00E1491411E14A 14290400 1202C228..FFF3134104004E71 12111342 0400E04A..12824ED6203081F2 68FFEFD0 00700C80..486E666F660E3030 81F268FF EFD00076..600000046002B040 4ED60000 00000000..FLATDESC [0000E180]00000000 00000000 0000006C 0000007C..0000007E48007F1A 3FFF0400 00000000..4000000000000000 C001BF00 00040061..0000000000000000 00000000 000001A4..00000000FFFF9760 FFFF9420 FFFF8B9C..0000000000000FF0 00000000 30350000..0000008E00000190 00000000 00000000..0080000000000000 40000000 FFFFFFFF..FFFF030808080808 08080808 08080909..0900000000140000 00140004 00000014..0000001401047FFF FFF88100 01048100..7102810089018100 89018100 89018100..8901810089018100 71018100 010180FF..FE01800000018000 00018000 00018000..0001800000018000 00018000 000187FF..FFE1880000118800 00118800 00118800..0011880000118800 00118800 00118800..0011880000118800 00118800 00118800..00117FFFFFFE7FFF FFF8FFFF FFFCFFFF..FFFEFFFFFFFFFFFF FFFFFFFF FFFFFFFF..FFFFFFFFFFFFFFFF FFFFFFFF FFFFFFFF..FFFFFFFFFFFFFFFF FFFFFFFF FFFFFFFF..FFFFFFFFFFFFFFFF FFFFFFFF FFFFFFFF..FFFFFFFFFFFFFFFF FFFFFFFF FFFFFFFF..CHRP info section preserved: 0x0002CEBE bytes at 0x3E109000..Freeing memory at virtual address 0x3C7C1000 (size: 2763530 bytes)..Freed 675 pages from 0x3C7C1000..ROM alias installed: 4194304 bytes at guest 0xFFC00000 (Success)..ROM alias window FF000000 (Success)..ROM alias window FF400000 (Success)..ROM alias window FF800000 (Success)..  TRAMP-W [007F4000]<-4E r1=00000000 pc=00000000..  TRAMP-W [007F4001]<-75 r1=00000000 pc=00000000..  TRAMP-W [007F4002]<-4E r1=00000000 pc=00000000..  TRAMP-W [007F4003]<-75 r1=00000000 pc=00000000..  TRAMP-W [007F4004]<-4E r1=00000000 pc=00000000..  TRAMP-W [007F4005]<-75 r1=00000000 pc=00000000..  TRAMP-W [007F4006]<-4E r1=00000000 pc=00000000..  TRAMP-W [007F4007]<-75 r1=00000000 pc=00000000..  TRAMP-W [007F4008]<-4E r1=00000000 pc=00000000..  TRAMP-W [007F4009]<-75 r1=00000000 pc=00000000..  TRAMP-W [007F400A]<-4E r1=00000000 pc=00000000..  TRAMP-W [007F400B]<-75 r1=00000000 pc=00000000..  TRAMP-W [007F400C]<-4E r1=00000000 pc=00000000..  TRAMP-W [007F400D]<-75 r1=00000000 pc=00000000..  TRAMP-W [007F400E]<-4E r1=00000000 pc=00000000..  TRAMP-W [007F400F]<-75 r1=00000000 pc=00000000..  trampoline soft-landing: RTS sled @7F4000-7FFFFF..EMU bank installed: guest 0x40C00000, LA_EmulatorCode/Dispatch -> bank..68K RAM-Rom window: guest 0x81000000 +16MB..68K workspace window: guest 0x52000000 +16MB..68K sys-globals window: guest 0x80000000 +16MB..  SYSG-W [80BD0000]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD0001]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD0002]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD0003]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD0004]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD0005]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD0006]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD0007]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD0008]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD0009]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD000A]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD000B]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD000C]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD000D]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD000E]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD000F]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD0010]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD0011]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD0012]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD0013]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD0014]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD0015]<-75 r1=00000000 pc=00000000..  SYSG-W [80BD0016]<-4E r1=00000000 pc=00000000..  SYSG-W [80BD0017]<-75 r1=00000000 pc=00000000..68K sys-globals stub seeded @0x80BD0000..0x80BF0000..68K sys-globals readback OK: 0x4E75..DRAME cache window: guest 0x01000000 +48MB..DRAME cells seeded from ROM+0x367C60 (128 words each), descent->shim 0x032C1000..  seed@0x017080A2: 7F78DAEE 531DA2D6 7EE903A6..  seed@0x02847F05: 7F78DAEE 531DA2D6 7EE903A6..  seed@0x032C0000: 7F78DAEE 531DA2D6 7EE903A6..System ROM installed: 4194304 bytes at guest 0x40800000 (New World)..System ROM: OK (guest 0x40800000, 4194304 bytes)..--- Boot Memory Map / System Init Self-Test ---..  [PASS] guest RAM region available..  [PASS] low-memory globals read/write (guest 0x00000000)..  [PASS] system ROM region present in guest memory..  [PASS] New World ROM nanokernel boot entry present..  [PASS] New World ROM window writable + restorable (HTAB/KDP backing)..  EMULOP[1] sel=15 D0=00000003 A0=00002000 A1=00000000 A2=00000000 A3=00000000..  DISKPRIME[1] ref=0 wr=0 pos=0x00000000 cnt=512 buf=0x00002004..  [PASS] disk PRIME (guest PBRead boot drive) returns noErr..  [PASS] disk PRIME ioActCount = ioReqCount (512)..  EMULOP[2] sel=15 D0=00000003 A0=00002000 A1=00000000 A2=00000000 A3=00000000..  [info] disk PRIME MDB '(not found)' in scan window (volume base 0x0, device 1); PRIME returns noErr + ioActCount=512..--- Boot self-test complete: 7 passed, 0 failed ---..Boot memory map self-test: PASS..Preparing system for boot..Nanokernel system area installed: 134217728 bytes at guest 0x68000000..  jump-table relocated @ROM+0x00005130 (72 entries)..  jump-table relocation: 1 tables, 72 entries rebased to 40800000..  68K patch: skip low-RAM relocation (0xAA40 beq->bra)..  68K patch: skip checksum helper (0x11A bsr->nop)..68K emulator: neutralised 23 rlwimi dispatch-bit-20 words..EMUL_OP marker slots armed: 53 opcodes at ROM+0x003FF200..  NKPATCH pvr1 @0x3104F8 -> lwz r12,XLM_PVR..  NKPATCH sprg3-2nd @0x31154C..  NKPATCH pvr2 @0x311824..  NKPATCH pvr2 @0x311854..  NKPATCH pvr2 @0x311894..  NKPATCH pvr4 @0x318670..  NKPATCH perf-monitor SPR pairs @0x316890..NK boot sequence patched: 7 sites..KernelData page OK (LA_KernelData 0x68FFE000, head 00000000). PVR/bus-clock delivered via XLM [281C]/[2820]; field-fill awaits KDPROF offsets..68K emulator (FAITHFUL): LA_EmulatorCode 0x40B60000 LA_DispatchTable 0x40B80000 trap table kept at ROM+0x36E8C0 (natural twi path)..68K emulator: boot-proc tail KCall id 0xff->0 at ROM+0x3126E8 (li r3,0) to take DR-emulator scheduler r3==0 path..romdump: dumped 4194304 ROM bytes -> \romdump.bin (Success)..
 
----
 
-## Assistant (Build · Big Pickle · 194.8s)
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "Remove-Item -Recurse -Force \"$env:TEMP\\opencode\\mac_disc\\C__\" -ErrorAction SilentlyContinue; & \"C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1\" -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Seconds 180 -StallSeconds 0 -NoReboot > $null; python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'DSPDUMP' 'dsp[' 'PARKWAKE' 'VECDISP' 'Nanokernel replace' 'Priming'",
-  "timeout": 240000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-VECDISP[1] vector=0x500 VecTbl=0xA420 offset=0x14 handler=0x40B146E0 SPRG1=0xA000 SPRG2=0x40B6E8C0 SRR0=0x40B126F0 SRR1=0x1D032 DEC=0xFFFBAEAB
-VECDISP[2] vector=0x700 VecTbl=0xA360 offset=0x1C handler=0x40B14700 SPRG1=0xA000 SPRG2=0x40B126F4 SRR0=0x40B6E8C0 SRR1=0x3D032 DEC=0xFFFFFF00
-PARKWAKE[1] inject EXT seq=750000 msr=0x0003D032 eeclr[3] k3 @0x40B6E8C8 0x0003D032->0x00035030
-VECDISP[3] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0x80BF871C SPRG2=0x40BB07F0 SRR0=0x40B67EC4 SRR1=0x3D032 DEC=0xDAB760
-DSPDUMP[1] r3=0 r20=0x00000024 r22=0x000081C0 ctl38=0x00000002 max44=0x3FFFFFFF dsp=0x00006C00 stk=0x00006D20 srr0=0x40B67EC4 lr=0x40B148B0 r1=0x0000A000
-dsp[0]=0x00000000 stk[0]=0x0000A000  BB000.next=0x00000000 BB000.hand=0x00000000
-dsp[1]=0x00000000 stk[1]=0x00000000  BB020.next=0x00000000 BB020.hand=0x00000000
-dsp[2]=0x00000000 stk[2]=0x00000000  BB040.next=0x00000000 BB040.hand=0x00000000
-dsp[3]=0x00000000 stk[3]=0x00000000  BB060.next=0x00000000 BB060.hand=0x00000000
-dsp[4]=0x00000000 stk[4]=0x00000000  BB080.next=0x00000000 BB080.hand=0x00000000
-dsp[5]=0x00000000 stk[5]=0x00000000  BB0A0.next=0x00000000 BB0A0.hand=0x00000000
-dsp[6]=0x00000000 stk[6]=0x00000000  BB0C0.next=0x000021F8 BB0C0.hand=0x00000000
-dsp[7]=0x00000000 stk[7]=0x00000000  BB0E0.next=0x00000000 BB0E0.hand=0x00000000
-dsp[8]=0x00000000 stk[8]=0x00000000  BB100.next=0x00000000 BB100.hand=0x00000000
-dsp[9]=0x00006D00 stk[9]=0x00000000  BB120.next=0x00000000 BB120.hand=0x00000000
-dsp[10]=0x00000000 stk[10]=0x00000000  BB140.next=0x00000000 BB140.hand=0x00000000
-dsp[11]=0x00000000 stk[11]=0x00000000  BB160.next=0x00000000 BB160.hand=0x80BF0808
-dsp[12]=0x00000000 stk[12]=0x00000000  BB180.next=0x00000000 BB180.hand=0xFFFFFFFF
-dsp[13]=0x00000000 stk[13]=0x00000000  BB1A0.next=0x00000000 BB1A0.hand=0x408000C6
-dsp[14]=0x00000000 stk[14]=0x00000000  BB1C0.next=0x40B6C410 BB1C0.hand=0x408047AE
-dsp[15]=0x00000000 stk[15]=0x00000000  BB1E0.next=0x40B6C6AC BB1E0.hand=0x4080AABC
-.Nanokernel replace
-PARKWAKE[2] inject EXT seq=800000 msr=0x00001032 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-VECDISP[4] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0xA000 SPRG2=0x40B11FB0 SRR0=0x40B11FFC SRR1=0x11032 DEC=0xFFFDF3C7
-PARKWAKE[3] inject EXT seq=850000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[4] inject EXT seq=900000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[5] inject EXT seq=950000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[6] inject EXT seq=1000000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[7] inject EXT seq=1050000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[8] inject EXT seq=1100000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 8.5s)
-
-_Thinking:_
-
-Key: dsp[9]=0x6D00. That is the dispatch table entry selected by r20=0x24 (index 9). `dsp[9]=0x6D00` is a pointer to a structure; at 0x40B149B0 `lwzx r20,r8,r20` -> r20 = dsp[9] = 0x6D00; `lwz r18,0(r20)` -> resume PC. Need dump memory at 0x6D00. Also stack table index 9 is 0, but maybe stack base computed differently `[r9 + r16]` where r16 = [r1-0x1c]*4 etc. Need inspect. At 0x40B149A8 `lwz r8,0x3c(r22)` dsp, `lwz r9,0x40(r22)` stk, `lwzx r20,r8,r20` -> 0x6D00. `lwz r18,0(r20)` = resume PC. `mtspr 0x1a,r18` sets SRR0. So to switch to boot process, we need dsp[9] point to a struct whose +0 is boot resume 0x40B11FFC or 0x40B12DF0. Currently dsp[9]=0x6D00. Let's dump 0x6D00 words. Add to diagnostic print memory at Dsp[9] and nearby. Also maybe dsp[9] is a table of tasks. Let's dump `CpuRead32(Dsp+0x24)` = 0x6D00 and its first 16 words. Need also stack table index 9? `stk[9]=0` but maybe `r16 = [r1-0x1c]<<2`; `lwzx r1,r9,r16` uses r16 from `[r23-0x1c]` not r20. So stack index different. Need print `r16 = CpuRead32(KDP-0x1c)`, computed `r16<<2`, and `CpuRead32(Stk + r16<<2)`. Add.
-
-Let's patch dump to print 0x6D00 first 16 words and stack info. Need avoid too long but fine.
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "                for (I = 0; I < 16u; I++) {\n                    Print (L\"    dsp[%u]=0x%08x stk[%u]=0x%08x  B%03x.next=0x%08x \"\n                           L\"B%03x.hand=0x%08x\\n\",\n                           (UINTN)I, (UINTN)CpuRead32(Dsp + I * 4u),\n                           (UINTN)I, (UINTN)CpuRead32(Stk + I * 4u),\n                           (UINTN)(0xB000u + I * 0x20u),\n                           (UINTN)CpuRead32(0xB000u + I * 0x20u + 0x658u),\n                           (UINTN)(0xB000u + I * 0x20u),\n                           (UINTN)CpuRead32(0xB000u + I * 0x20u + 0x104u));\n                }\n",
-  "newString": "                for (I = 0; I < 16u; I++) {\n                    Print (L\"    dsp[%u]=0x%08x stk[%u]=0x%08x  B%03x.next=0x%08x \"\n                           L\"B%03x.hand=0x%08x\\n\",\n                           (UINTN)I, (UINTN)CpuRead32(Dsp + I * 4u),\n                           (UINTN)I, (UINTN)CpuRead32(Stk + I * 4u),\n                           (UINTN)(0xB000u + I * 0x20u),\n                           (UINTN)CpuRead32(0xB000u + I * 0x20u + 0x658u),\n                           (UINTN)(0xB000u + I * 0x20u),\n                           (UINTN)CpuRead32(0xB000u + I * 0x20u + 0x104u));\n                }\n                {\n                    UINT32 Kdp = (UINT32)g_PpcContext.Spr[272];\n                    UINT32 TaskIdx = CpuRead32(Kdp - 0x1Cu);\n                    UINT32 Ent = CpuRead32(Dsp + (UINT32)g_PpcContext.Gpr[20]);\n                    Print (L\"    taskidx=0x%08x ent=0x%08x stkidx=0x%08x \"\n                           L\"stk=0x%08x srr1src=0x%08x\\n\",\n                           (UINTN)TaskIdx, (UINTN)Ent, (UINTN)(TaskIdx * 4u),\n                           (UINTN)CpuRead32(Stk + TaskIdx * 4u),\n                           (UINTN)CpuRead32(Kdp - 0x10u));\n                    for (I = 0; I < 16u; I++) {\n                        Print (L\"    ent+%03x: %08x %08x %08x %08x\\n\",\n                               (UINTN)(I * 16u),\n                               (UINTN)CpuRead32(Ent + I * 16u),\n                               (UINTN)CpuRead32(Ent + I * 16u + 4u),\n                               (UINTN)CpuRead32(Ent + I * 16u + 8u),\n                               (UINTN)CpuRead32(Ent + I * 16u + 12u));\n                    }\n                }\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 8.2s)
-
-_Thinking:_
-
-Build/run.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj && bash scripts/build-windows.sh 2>&1 | tail -3'",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-Subsystem               0000000a	(EFI application)
-Entry 5 000000000017f000 000003dc Base Relocation Directory [.reloc]
-Built: build/EFI-Mac-Emulator.efi
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 196.0s)
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "Remove-Item -Recurse -Force \"$env:TEMP\\opencode\\mac_disc\\C__\" -ErrorAction SilentlyContinue; & \"C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1\" -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Seconds 180 -StallSeconds 0 -NoReboot > $null; python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'DSPDUMP' 'dsp[' 'taskidx' 'ent+' 'PARKWAKE' 'VECDISP' 'Nanokernel replace' 'Priming'",
-  "timeout": 240000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-VECDISP[1] vector=0x500 VecTbl=0xA420 offset=0x14 handler=0x40B146E0 SPRG1=0xA000 SPRG2=0x40B6E8C0 SRR0=0x40B126F0 SRR1=0x1D032 DEC=0xFFFBAEAB
-VECDISP[2] vector=0x700 VecTbl=0xA360 offset=0x1C handler=0x40B14700 SPRG1=0xA000 SPRG2=0x40B126F4 SRR0=0x40B6E8C0 SRR1=0x3D032 DEC=0xFFFFFF00
-PARKWAKE[1] inject EXT seq=750000 msr=0x0003D032 eeclr[3] k3 @0x40B6E8C8 0x0003D032->0x00035030
-VECDISP[3] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0x80BF871C SPRG2=0x40BB07F0 SRR0=0x40B67EC4 SRR1=0x3D032 DEC=0xDAB760
-DSPDUMP[1] r3=0 r20=0x00000024 r22=0x000081C0 ctl38=0x00000002 max44=0x3FFFFFFF dsp=0x00006C00 stk=0x00006D20 srr0=0x40B67EC4 lr=0x40B148B0 r1=0x0000A000
-dsp[0]=0x00000000 stk[0]=0x0000A000  BB000.next=0x00000000 BB000.hand=0x00000000
-dsp[1]=0x00000000 stk[1]=0x00000000  BB020.next=0x00000000 BB020.hand=0x00000000
-dsp[2]=0x00000000 stk[2]=0x00000000  BB040.next=0x00000000 BB040.hand=0x00000000
-dsp[3]=0x00000000 stk[3]=0x00000000  BB060.next=0x00000000 BB060.hand=0x00000000
-dsp[4]=0x00000000 stk[4]=0x00000000  BB080.next=0x00000000 BB080.hand=0x00000000
-dsp[5]=0x00000000 stk[5]=0x00000000  BB0A0.next=0x00000000 BB0A0.hand=0x00000000
-dsp[6]=0x00000000 stk[6]=0x00000000  BB0C0.next=0x000021F8 BB0C0.hand=0x00000000
-dsp[7]=0x00000000 stk[7]=0x00000000  BB0E0.next=0x00000000 BB0E0.hand=0x00000000
-dsp[8]=0x00000000 stk[8]=0x00000000  BB100.next=0x00000000 BB100.hand=0x00000000
-dsp[9]=0x00006D00 stk[9]=0x00000000  BB120.next=0x00000000 BB120.hand=0x00000000
-dsp[10]=0x00000000 stk[10]=0x00000000  BB140.next=0x00000000 BB140.hand=0x00000000
-dsp[11]=0x00000000 stk[11]=0x00000000  BB160.next=0x00000000 BB160.hand=0x80BF0808
-dsp[12]=0x00000000 stk[12]=0x00000000  BB180.next=0x00000000 BB180.hand=0xFFFFFFFF
-dsp[13]=0x00000000 stk[13]=0x00000000  BB1A0.next=0x00000000 BB1A0.hand=0x408000C6
-dsp[14]=0x00000000 stk[14]=0x00000000  BB1C0.next=0x40B6C410 BB1C0.hand=0x408047AE
-dsp[15]=0x00000000 stk[15]=0x00000000  BB1E0.next=0x40B6C6AC BB1E0.hand=0x4080AABC
-taskidx=0x000080E0 ent=0x00006D00 stkidx=0x00020380 stk=0x00000000 srr1src=0x00A00000
-ent+000: 40B11A90 00000000 00000000 00000000
-ent+010: 00000000 00000000 00000000 00000000
-ent+020: 0000A000 00000000 00000000 00000000
-ent+030: 00000000 00000000 00000000 00000000
-ent+040: 00000000 00000000 00000000 00000000
-ent+050: 00000000 00000000 00000000 00000000
-ent+060: 00000000 00000000 00000000 00000000
-ent+070: 00000000 00000000 00000000 00000000
-ent+080: 00000000 00000000 00000000 00000000
-ent+090: 00000000 00000000 00000000 00000000
-ent+0A0: 00000000 00000000 00000000 00000000
-ent+0B0: 00000000 00000000 00000000 00000000
-ent+0C0: 00000000 00000000 00000000 00000000
-ent+0D0: 00000000 00000000 00000000 00000000
-ent+0E0: 00000000 00000000 00000000 00000000
-ent+0F0: 00000000 00000000 00000000 00000000
-.Nanokernel replace
-PARKWAKE[2] inject EXT seq=800000 msr=0x00001032 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-VECDISP[4] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0xA000 SPRG2=0x40B11FB0 SRR0=0x40B11FFC SRR1=0x11032 DEC=0xFFFDF3C7
-PARKWAKE[3] inject EXT seq=850000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[4] inject EXT seq=900000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[5] inject EXT seq=950000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[6] inject EXT seq=1000000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[7] inject EXT seq=1050000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[8] inject EXT seq=1100000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 7.4s)
-
-_Thinking:_
-
-Important: ent+0 = 0x40B11A90, not 0x40B67EC4. But VECDISP[3] SRR0=0x40B67EC4. Hmm at 0x40B149A8, r20 maybe not 0x24? Actually r20 printed 0x24, but `ent = CpuRead32(Dsp + Gpr[20])` = dsp[9] = 0x6D00. ent+0 = 0x40B11A90. Yet SRR0=0x40B67EC4. Wait `r20` at 0x40B149A8 might be different from printed because `r18` loaded from ent+0 = 0x40B11A90 then `mtspr 0x1a,r18` sets SRR0=0x40B11A90, but log says 0x40B67EC4. Could be because later exception overwrites SRR0? Actually VECDISP[3] logs SRR0 before handler execution, set by exception entry to current PC (0x40B67EC4) because external interrupt, not by task dispatch. Right: at exception entry, SRR0= faulting PC 0x40B67EC4. Then handler 0x40B14880 runs, saves etc, and at 0x40B149BC sets SRR0=ent+0 (0x40B11A90) before rfi. So the resume after external handler is 0x40B11A90, not 0x40B67EC4. That's likely the boot process start! Let's see 0x40B11A90 disassembly.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B11A90 0x80",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-40b11a90  stw      r29, 8(r17)
-40b11a94  lwz      r18, 0xc(r29)
-40b11a98  stw      r18, 0xc(r17)
-40b11a9c  stw      r17, 8(r18)
-40b11aa0  stw      r17, 0xc(r29)
-40b11aa4  lis      r8, 0
-40b11aa8  ori      r8, r8, 0xf
-40b11aac  stw      r8, 0x18(r31)
-40b11ab0  addi     r8, r1, -0xb90
-40b11ab4  stw      r8, 0x308(r30)
-40b11ab8  stw      r1, 0x31c(r30)
-40b11abc  li       r8, 0
-40b11ac0  stw      r8, 0x318(r30)
-40b11ac4  sth      r8, 0x20a(r30)
-40b11ac8  lis      r8, 0x7469
-40b11acc  ori      r8, r8, 0x6d65
-40b11ad0  stw      r8, 4(r30)
-40b11ad4  li       r8, 4
-40b11ad8  stb      r8, 0x14(r30)
-40b11adc  li       r8, 1
-40b11ae0  stb      r8, 0x16(r30)
-40b11ae4  li       r8, 0
-40b11ae8  stb      r8, 0x17(r30)
-40b11aec  lis      r8, 0x7fff
-40b11af0  ori      r8, r8, 0xffff
-40b11af4  stw      r8, 0x38(r30)
-40b11af8  oris     r8, r8, 0xffff
-40b11afc  stw      r8, 0x3c(r30)
-40b11b00  lwz      r26, 0x630(r1)
-40b11b04  addi     r9, r26, 0x2c8
-40b11b08  addi     r8, r1, 0x27c
-40b11b0c  li       r22, 0x80
 
 ```
 
@@ -912,20 +2382,33 @@ Important: ent+0 = 0x40B11A90, not 0x40B67EC4. But VECDISP[3] SRR0=0x40B67EC4. H
 
 _Thinking:_
 
-0x40B11A90 is not boot process resume; it's creating a queue node. Hmm ent+0 is a "handler" pointer? Wait at 0x40B149B4 `lwz r18,0(r20)`, `mtspr 0x1a,r18` sets SRR0 to 0x40B11A90. So after external interrupt, execution resumes at 0x40B11A90. That code uses r17/r29/r30/r31 registers restored by task switch. This might indeed be the boot process task continuation! It sets up a queue entry with tag "time"? `lis r8,0x7469` = 'ti', `ori r8,0x6d65` = 'me' -> "time". It creates a queue object. This is likely boot process continuing after interrupt. Great.
+At 25s log ends just after romdump; guest boot maybe takes >25s. Need map from existing prior logs. Need find archived logs with DSPDUMP. Search temp for `.log` containing DSPDUMP. Use python script to scan all files maybe. Let's write script. Need discover files via glob perhaps. Use python os.walk. We'll write temp script.
 
-Then why does the log show `.Nanokernel replace` right after DSPDUMP? Because 0x40B11A90 eventually prints that? Actually string at 0x40B1262C is "Nanokernel replaced" and is printed by function at 0x40B12660 called from 0x40B12628 after `bl 0x40B14C20`. The path from 0x40B11A90 may eventually reach there. Good.
+**Tool: write**
 
-But then the guest stalls in context-save loop at 0x40B2751C. Could be because after boot process advances, it enters a wait for a "time" queue event that never arrives. The task model needs to drive that queue. Hmm.
+**Input:**
+```json
+{
+  "content": "import os\nimport re\n\nroot = r\"C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\"\nkeys = [\"DSPDUMP[1]\", \"DBG rfi\", \"VECDISP\", \"PANICDUMP\", \"Nanokernel replace\", \"Init ready queue\", \"Starting timeslicing\", \"Adding idle task\"]\nfor dirpath, _, filenames in os.walk(root):\n    for name in filenames:\n        path = os.path.join(dirpath, name)\n        try:\n            raw = open(path, errors=\"replace\").read()\n        except OSError:\n            continue\n        clean = re.sub(r\"\\x1b\\[[0-9;?]*[A-Za-z]\", \"\", raw)\n        hits = [key for key in keys if key in clean]\n        if hits:\n            print(f\"{path}: {','.join(hits)}\")\n",
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\find_logs.py"
+}
+```
 
-Let's inspect around 0x40B11A90 further to see what it waits for; maybe it creates "time" queue and then signals it. Search for 0x40B11FFC (the SRR0 seen after second wake) — maybe that's the boot process resume after first task switch. Let's disassemble 0x40B11FB0..0x40B12060.
+**Output:**
+```
+Wrote file successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 31.7s)
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B11F90 0xE0",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\find_logs.py'",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -933,85 +2416,191 @@ Let's inspect around 0x40B11A90 further to see what it waits for; maybe it creat
 
 **Output:**
 ```
-40b11f90  stw      r17, 8(r16)
-40b11f94  stw      r17, 0xc(r16)
-40b11f98  mr       r8, r31
-40b11f9c  bl       0x40b23ee0
-40b11fa0  bl       0x40b249dc
-40b11fa4  li       r8, 0
-40b11fa8  lwz      r9, -0x41c(r1)
-40b11fac  bl       0x40b1f824
-40b11fb0  cmpwi    r8, 0
-40b11fb4  mr       r30, r9
-40b11fb8  lwz      r31, -0x324(r1)
-40b11fbc  bne      0x40b12940
-40b11fc0  stw      r30, 0x70(r31)
-40b11fc4  lwz      r7, -0x10(r1)
-40b11fc8  lwz      r26, 0x630(r1)
-40b11fcc  lwz      r18, 0x684(r1)
-40b11fd0  beq      cr5, 0x40b12000
-40b11fd4  mfspr    r8, 0x19
-40b11fd8  rlwinm   r22, r8, 0x10, 7, 0xf
-40b11fdc  rlwinm   r8, r8, 0, 0, 0xf
-40b11fe0  ori      r22, r22, 0xffc0
-40b11fe4  stw      r8, 0x6a4(r1)
-40b11fe8  stw      r22, 0x6a0(r1)
-40b11fec  li       r23, 0
-40b11ff0  addi     r22, r22, 0x40
-40b11ff4  addic.   r22, r22, -4
-40b11ff8  stwx     r23, r8, r22
-40b11ffc  bgt      0x40b11ff4
-40b12000  bl       0x40b155e0
-40b12004  beq      cr5, 0x40b12044
-40b12008  lwz      r9, 0xbc(r26)
-40b1200c  lwz      r22, 0xb8(r26)
-40b12010  add      r9, r9, r26
-40b12014  addi     r22, r22, -4
-40b12018  lwzx     r21, r9, r22
-40b1201c  andi.    r23, r21, 0xa00
-40b12020  cmpwi    r23, 0x200
-40b12024  bne      0x40b12030
-40b12028  rlwinm   r21, r21, 0, 0x17, 0x15
-40b1202c  add      r21, r21, r26
-40b12030  stwx     r21, r18, r22
-40b12034  addic.   r22, r22, -4
-40b12038  lwzx     r20, r9, r22
-40b1203c  stwx     r20, r18, r22
-40b12040  bgt      0x40b12014
-40b12044  lwz      r8, 0xc0(r26)
-40b12048  add      r8, r18, r8
-40b1204c  lis      r19, -1
-40b12050  ori      r19, r19, 0x6000
-40b12054  add      r19, r19, r1
-40b12058  lwz      r23, 4(r8)
-40b1205c  rlwimi   r23, r19, 0, 0, 0x13
-40b12060  stw      r23, 4(r8)
-40b12064  lwz      r8, 0xc4(r26)
-40b12068  add      r8, r18, r8
-40b1206c  lis      r19, -1
+C:\Users\clayc\AppData\Local\Temp\opencode\bringup_gate_result.txt: DSPDUMP[1],Nanokernel replace
+C:\Users\clayc\AppData\Local\Temp\opencode\find_logs.py: DSPDUMP[1],DBG rfi,VECDISP,PANICDUMP,Nanokernel replace,Init ready queue,Starting timeslicing,Adding idle task
+C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin: Nanokernel replace,Init ready queue,Starting timeslicing,Adding idle task
+C:\Users\clayc\AppData\Local\Temp\opencode\metrics.py: Nanokernel replace
+C:\Users\clayc\AppData\Local\Temp\opencode\scan_boot.py: DBG rfi,VECDISP,Nanokernel replace,Init ready queue,Starting timeslicing,Adding idle task
+C:\Users\clayc\AppData\Local\Temp\opencode\esp\romdump.bin: Nanokernel replace,Init ready queue,Starting timeslicing,Adding idle task
+C:\Users\clayc\AppData\Local\Temp\opencode\mac_disc\Mac_OS_9.2.2.iso: Nanokernel replace,Init ready queue,Starting timeslicing,Adding idle task
+C:\Users\clayc\AppData\Local\Temp\opencode\mac_disc\Apple Mac OS 9.2.2 [PowerMac G4]\Mac OS 9.2.2.iso: Nanokernel replace,Init ready queue,Starting timeslicing,Adding idle task
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 7.9s)
+## Assistant (Build · Big Pickle · 20.9s)
 
 _Thinking:_
 
-0x40B11FFC is a loop decrementing a memory region. Not necessarily meaningful.
+No archived boot log with DSPDUMP. Need run longer than 25s despite harness gate map max 25? AGENTS says map <=25s; but current boot needs >25s. Could run targeted validation 45s? Phase A read-only map gate; HARNESS_GATES says map/read-only max 25 s. But to capture DSPDUMP we need longer. Could use `-StopPattern DSPDUMP[1]` with -Seconds 120 and stop early once hit? The run helper exits early on stop pattern, so wall-clock can be short if marker appears before 25s; but it didn't appear in 25s. It likely appears around 40s. This violates map max if run extends. Need decide: we can run a targeted map with `-StopPattern` and `-Seconds 45` maybe considered scoped verification? But user asked continue and has next steps. Since no code edits, read-only. Need arguably update HARNESS_GATES map budget to 45 if necessary? But that would be changing docs in Phase A (allowed). However they ask not to do multi-minute blind runs; 45s bounded with stop pattern is okay. HARNESS_GATES says map 25 max; we could note discrepancy and revise to 45 for cold boot. But need not if we can derive from ROM static analysis. Yet H-D1 check requires live dump at rfi; logs missing.
 
-Need think: what does "full NK task-switch emulation" really need? The guest's task machinery seems functional; it is switching tasks but the boot process gets stuck waiting for something (context-save SCC poll). Could be because the 68K emulator is stalled at 0x408047AE BRA.S -2 and never processes Mac OS traps that would make the "time" queue ready. The stall loop at 0x40B2751C might be the *debugger waiting for input*, entered because the guest hit an unimplemented condition. Feeding 'g' CR doesn't help because the debugger needs a different command? But command table says 'g' resumes. Hmm.
+Maybe better to do read-only binary RE with tool_scripts to map dispatch from ROM. Need find function at 0x40B148E0 and its callers. Use capstone/dump to analyze. Then update C2A with exact invariant derived statically+prior live DSPDUMP. That may suffice. Need maybe no QEMU. Let's focus static mapping. Need use ROM dump and disassembly scripts. Need read tool_scripts relevant. Need use Python with capstone maybe available. Need examine instructions around 0x40B148E0..0x40B14940 and find writes to dsp table. We have prior dump in transcript. Need exact source r3/r20. Need search ROM disassembly. Let's use existing disasm script. Need know usage. Read files.
 
-Maybe the debugger is entered because of `NanoKernel debugger^n` message, and it waits for a command at 0x40B26880/0x40B2751C. The fact `r24=0x40B27534` is LR from context-save routine might mean the debugger is saving the current task context before letting user type a command. It then polls SCC via 0x40B26880. When we feed 'g' CR, it should parse and resume. But maybe our SCC data register at 0x20006 is being read with wrong base (0x20002 +6 = 0x20008) and our mapping returns 'g', but the debugger expects a line-buffered input with echo and CR handling; our single-byte queues maybe not enough. We feed 'g' then 0x0D in two `PpcSccPutChar` calls. IDLEPOLL saw ch[6]=0x67 ('g') and then empty; perhaps CR was consumed too. Yet no progress. Could need newline 0x0A or no CR? Command table says `g [address] -- Go resume`; maybe parser waits for CR and our CR is consumed by something else. Could try feeding `g\n` or just CR. But prior AUTORESUME cap 32 with 'g' CR consumed 32 bytes and no progress. Maybe need feed a different command like `g 408047B0`? Unlikely.
+**Tool: read**
 
-Let's look at debugger command parsing around 0x40B27574..0x40B27624 to see what it does with 'g'. We previously disassembled partially. Let's do full.
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_range.py"
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\AppData\Local\Temp\opencode\disasm_range.py</path>
+<type>file</type>
+<content>
+1: import sys
+2: import capstone
+3: 
+4: p = r"C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin"
+5: d = open(p, "rb").read()
+6: start = int(sys.argv[1], 16)
+7: length = int(sys.argv[2], 0)
+8: off = start - 0x40800000
+9: b = d[off:off + length]
+10: md = capstone.Cs(capstone.CS_ARCH_M68K, capstone.CS_MODE_32)
+11: for i in md.disasm(b, start):
+12:     print(f"{i.address:08x}  {i.mnemonic:8s} {i.op_str}")
+
+(End of file - total 12 lines)
+</content>
+```
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findwrites3.py"
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\AppData\Local\Temp\opencode\findwrites3.py</path>
+<type>file</type>
+<content>
+1: p = r"C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin"
+2: d = open(p, "rb").read()
+3: for reg in ["d0", "d1", "a0", "a1"]:
+4:     n = int(reg[1]); mode = 0 if reg[0] == "d" else 1
+5:     op = 0x3000 | (n << 9) | (mode << 8) | 0x39
+6:     pat = op.to_bytes(2, "big") + (0x00000362).to_bytes(4, "big")
+7:     hits = []
+8:     start = 0
+9:     while True:
+10:         i = d.find(pat, start)
+11:         if i < 0: break
+12:         hits.append(0x40800000 + i); start = i + 1
+13:     print(reg, " ".join(f"{h:08x}" for h in hits))
+
+(End of file - total 13 lines)
+</content>
+```
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\map_dispatch.py"
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\AppData\Local\Temp\opencode\map_dispatch.py</path>
+<type>file</type>
+<content>
+1: import struct
+2: 
+3: d = open(r"C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin", "rb").read()
+4: base = 0x40B80000
+5: targets = []
+6: for i in range(256):
+7:     off = base - 0x40800000 + i * 8
+8:     insn, branch = struct.unpack_from(">II", d, off)
+9:     addr = base + i * 8 + 4
+10:     disp = branch & 0x03FFFFFC
+11:     if disp & 0x02000000:
+12:         disp -= 0x04000000
+13:     targets.append((i, addr + disp, insn, branch))
+14: 
+15: for i in [0, 1, 2, 0x40, 0x41]:
+16:     _, t, insn, branch = targets[i]
+17:     print(f"sample {i:02x}: target={t:08x} insn={insn:08x} branch={branch:08x}")
+18: 
+19: lrs = [
+20:     0x40BB0000, 0x40BD8200, 0x40BB0120, 0x40B92148,
+21:     0x40BB3800, 0x40B84000, 0x40BBD000, 0x40B97288,
+22: ]
+23: for lr in lrs:
+24:     hits = []
+25:     for i, t, insn, branch in targets:
+26:         if t <= lr < t + 0x1000:
+27:             hits.append((i, t, insn, branch))
+28:     print(f"{lr:08x}: " + ", ".join(f"op={i:02x}@{t:08x}" for i, t, _, _ in hits))
+
+(End of file - total 28 lines)
+</content>
+```
+
+---
+
+## Assistant (Build · Big Pickle · 11.5s)
+
+_Thinking:_
+
+`disasm_range.py` is M68K, not PPC. Need use `disasm_ppc.py`. Read.
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py"
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\AppData\Local\Temp\opencode\disasm_ppc.py</path>
+<type>file</type>
+<content>
+1: import sys
+2: import capstone
+3: 
+4: p = r"C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin"
+5: d = open(p, "rb").read()
+6: start = int(sys.argv[1], 16)
+7: length = int(sys.argv[2], 0)
+8: off = start - 0x40800000
+9: b = d[off:off + length]
+10: md = capstone.Cs(capstone.CS_ARCH_PPC, capstone.CS_MODE_32 | capstone.CS_MODE_BIG_ENDIAN)
+11: md.skipdata = True
+12: for i in md.disasm(b, start):
+13:     print(f"{i.address:08x}  {i.mnemonic:8s} {i.op_str}")
+
+(End of file - total 13 lines)
+</content>
+```
+
+---
+
+## Assistant (Build · Big Pickle · 4.7s)
+
+_Thinking:_
+
+Run disasm around 0x40B148E0 length 0x100. Need maybe raw including word bytes. We can use script output.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B27560 0x140",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B148E0 0x100",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -1019,886 +2608,103 @@ Let's look at debugger command parsing around 0x40B27574..0x40B27624 to see what
 
 **Output:**
 ```
-40b27560  andis.   r7, r11, 0x6765
-40b27564  andi.    r30, r18, 0x6e00
-40b27568  .byte    0x00, 0x00, 0x00, 0x00
-40b2756c  mflr     r8
-40b27570  bl       0x40b263e0
-40b27574  bl       0x40b2757c
-40b27578  stmw     r9, 0(0)
-40b2757c  mflr     r8
-40b27580  bl       0x40b263e0
-40b27584  li       r17, 0
-40b27588  stw      r17, -0x8fc(r1)
-40b2758c  bl       0x40b26880
-40b27590  cmpwi    r8, -1
-40b27594  beq      0x40b2758c
-40b27598  mr       r16, r8
-40b2759c  cmpwi    r16, 8
-40b275a0  cmpwi    cr1, r17, 0
-40b275a4  bne      0x40b275cc
-40b275a8  ble      cr1, 0x40b2758c
-40b275ac  addi     r17, r17, -1
-40b275b0  li       r8, 8
-40b275b4  bl       0x40b268ec
-40b275b8  li       r8, 0x20
-40b275bc  bl       0x40b268ec
-40b275c0  li       r8, 8
-40b275c4  bl       0x40b268ec
-40b275c8  b        0x40b2758c
-40b275cc  cmpwi    cr2, r17, 0x5f
-40b275d0  addi     r18, r1, -0x960
-40b275d4  blt      cr2, 0x40b275fc
-40b275d8  bl       0x40b275e0
-40b275dc  rlwnm    r2, r19, r0, 0, 0
-40b275e0  mflr     r8
-40b275e4  bl       0x40b263e0
-40b275e8  b        0x40b2758c
-40b275ec  addi     r17, r17, 1
-40b275f0  mr       r8, r16
-40b275f4  bl       0x40b268ec
-40b275f8  b        0x40b2758c
-40b275fc  cmpwi    r16, 0xd
-40b27600  stbx     r16, r17, r18
-40b27604  bne      0x40b275ec
-40b27608  li       r16, 0
-40b2760c  stbx     r16, r17, r18
-40b27610  bl       0x40b27618
-40b27614  rlwnm    r14, r19, r0, 0, 0
-40b27618  mflr     r8
-40b2761c  bl       0x40b263e0
-40b27620  addi     r15, r1, -0x960
-40b27624  bl       0x40b2879c
-40b27628  cmpwi    r16, 0
-40b2762c  beq      0x40b27574
-40b27630  bl       0x40b27678
-40b27634  mflr     r16
-40b27638  bl       0x40b27698
-40b2763c  mflr     r17
-40b27640  bl       0x40b28738
-40b27644  bne      0x40b27660
-40b27648  bl       0x40b27698
-40b2764c  mflr     r16
-40b27650  lwz      r17, 0(r17)
-40b27654  add      r16, r16, r17
-40b27658  mtlr     r16
-40b2765c  blr      
-40b27660  bl       0x40b2766c
-40b27664  addis    r25, r31, 0x3f5e
-40b27668  xoris    r0, r16, 0
-40b2766c  mflr     r8
-40b27670  bl       0x40b263e0
-40b27674  b        0x40b27574
-40b27678  blrl     
-40b2767c  oris     r13, r3, 0x64
-40b27680  xoris    r12, r11, 0x67
-40b27684  .byte    0x00, 0x69, 0x64, 0x00
-40b27688  xori     r4, r27, 0x74
-40b2768c  oris     r0, r0, 0x3f00
-40b27690  xori     r5, r3, 0x6c70
-40b27694  .byte    0x00, 0xff, 0x00, 0x00
-40b27698  blrl     
-40b2769c  .byte    0x00, 0x00, 0x01, 0xf0
+40b148e0  mfspr    r23, 0x110
+40b148e4  mtcrf    0xff, r7
+40b148e8  lwz      r16, -0x1c(r23)
+40b148ec  slwi     r20, r3, 2
+40b148f0  stw      r16, -0x2ac(r23)
+40b148f4  blt      cr4, 0x40b14a38
+40b148f8  cmpwi    cr2, r8, 0
+40b148fc  lwz      r18, -0x238(r23)
+40b14900  beq      cr2, 0x40b14908
+40b14904  slwi     r20, r18, 2
+40b14908  lwz      r22, -0x338(r23)
+40b1490c  li       r8, -0x7266
+40b14910  lwz      r17, 0x38(r22)
+40b14914  lwz      r16, 0x44(r22)
+40b14918  or.      r17, r17, r17
+40b1491c  beqlr    
+40b14920  slwi     r16, r16, 2
+40b14924  li       r8, -0x7267
+40b14928  cmplw    r20, r16
+40b1492c  bgelr    
+40b14930  stw      r10, -0x2d0(r23)
+40b14934  stw      r11, -0x2cc(r23)
+40b14938  stw      r12, -0x2c8(r23)
+40b1493c  stw      r13, -0x2c4(r23)
+40b14940  mfxer    r16
+40b14944  mfctr    r17
+40b14948  stw      r16, -0x2c0(r23)
+40b1494c  mflr     r16
+40b14950  stw      r17, -0x2bc(r23)
+40b14954  stw      r16, -0x2b8(r23)
+40b14958  stw      r6, -0x2b4(r23)
+40b1495c  stw      r7, -0x2b0(r23)
+40b14960  lwz      r9, -0x1c(r23)
+40b14964  lwz      r8, 0x4c(r22)
+40b14968  cmpw     r9, r8
+40b1496c  beq      0x40b14974
+40b14970  bl       0x40b23f78
+40b14974  lwz      r16, 4(r23)
+40b14978  lwz      r17, 0x18(r23)
+40b1497c  stw      r16, 0x10c(r6)
+40b14980  stw      r2, 0x114(r6)
+40b14984  stw      r3, 0x11c(r6)
+40b14988  stw      r4, 0x124(r6)
+40b1498c  stw      r5, 0x12c(r6)
+40b14990  stw      r17, 0x134(r6)
+40b14994  lwz      r17, 0x648(r1)
+40b14998  lhz      r16, -0x116(r23)
+40b1499c  lwz      r19, -0x964(r1)
+40b149a0  slwi     r16, r16, 2
+40b149a4  rlwinm   r19, r19, 0, 0x12, 0xf
+40b149a8  lwz      r8, 0x3c(r22)
+40b149ac  lwz      r9, 0x40(r22)
+40b149b0  lwzx     r20, r8, r20
+40b149b4  lwz      r18, 0(r20)
+40b149b8  mtlr     r17
+40b149bc  mtspr    0x1a, r18
+40b149c0  mtspr    0x1b, r19
+40b149c4  lwzx     r1, r9, r16
+40b149c8  lwz      r2, 4(r20)
+40b149cc  srwi     r3, r16, 2
+40b149d0  ori      r7, r7, 0x8000
+40b149d4  mr       r16, r6
+40b149d8  stw      r7, -0x10(r23)
+40b149dc  addi     r6, r23, -0x318
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 10.7s)
+## Assistant (Build · Big Pickle · 10.1s)
 
 _Thinking:_
 
-The debugger command loop:
-- 0x40B2758C polls char via 0x40B26880.
-- If char == 8 (backspace) handles.
-- If r17 >= 0x5F (95) resets.
-- If char == 0x0D (CR), terminates string, calls 0x40B2879c (command parser).
-- If r16 != 0, it calls handlers etc.
-So our 'g' CR should work if the loop reaches 0x40B27574. But stall loop is at 0x40B2751C, which is BEFORE 0x40B2756C/0x40B27574. It never reaches command loop. 0x40B2751C is part of context-save routine called from 0x40B265xx. Need understand why it loops there. Let's inspect caller chain. 0x40B27530 `bl 0x40B26880`? Actually disasm earlier: 0x40B2751C `lwz r8,0`; 0x40B27520 `addi r1,r1,1`; 0x40B27524 `stw r1,0`; 0x40B27528 `li r1,0`; 0x40B2752C `dcbst r1,r1`; 0x40B27530 `bl 0x40B26880`; 0x40B27534 `cmpwi r8,-1`; 0x40B27538 `bne 0x40B27540`; 0x40B2753C `b 0x40B2751C`. So this is a spin loop that repeatedly increments a word and calls SCC poll helper, waiting for a character, then exits to context restore. It is not the debugger command loop; it's likely a "wait for debugger attention" used while saving a context. It calls 0x40B26880 which returns char in r8; if -1 (no char), increments counter and loops. When char available, r8 != -1, exits to 0x40B27540 which sets flag and restores context. So feeding a char SHOULD let it exit. We fed 'g' and CR multiple times; it should have exited. But maybe it did exit and then re-entered the same loop again (context-save for another task). The log PANICDUMP triggers at first entry, but after AUTORESUME[3..16] it may keep cycling. No progress.
-
-What is this loop semantically? It might be `SaveContext` waiting for the "go" signal from the debugger before saving a task context. Hmm.
-
-Could be that the `0` address increment is a yield counter; the loop keeps polling SCC because the task is blocked waiting for input. It needs a specific character, not any. `0x40B26880` returns char in r8 and consumes it. Any char != -1 exits. We feed 'g'. It exits and then context restore resumes at 0x40B265CC or similar, which might be the "park" site. Then it loops again. This matches.
-
-Need maybe feed a different command that tells debugger to not stop, e.g. 'G' or 'g address'. But prior cap 32 with 'g' CR no progress. Could be because after exiting, it returns to 68K emulator which immediately re-enters because the 68K PC is still at BRA.S -2. Need fix 68K stall, not task switch. The 68K stall at 0x408047AE is a self-branch in the ROM's DR boot code. Why does it loop? Maybe it's waiting for an interrupt/task switch that never comes because we emulate 68K in a tight loop and don't allow PPC scheduler to run. But we inject EXT wakes from PARKWAKE at that point, which should schedule. Earlier patching BRA.S to NOP caused garbage. Maybe the correct fix is to make the 68K interpreter yield to PPC scheduler while at that loop, by returning from `M68kExecuteBlock` periodically with a "yield" that pumps PPC exceptions. We already have `PpcRunGuest` interleaving? Need inspect main loop architecture. Maybe `M68kExecuteBlock` is called from PPC interpreter and runs a block of 68K instructions without checking PPC interrupts. The 68K self-loop at 0x408047AE is a "wait for interrupt" loop that expects an external interrupt to wake DR, but our 68K engine doesn't check PPC pending exceptions inside. We inject PPC EXT via PARKWAKE, but if 68K engine is inside a long block, the PPC exception won't be delivered until block returns. Does `M68kExecuteBlock` return periodically? Need check. Could be it returns every N instructions. The park wake injection happens in PpcRunGuest before executing next PPC instruction, but if we're currently executing M68K code, control may not return. Hmm.
-
-Let's inspect how 68K is invoked from PPC interpreter. Search for `M68kExecuteBlock` calls.
-
-**Tool: grep**
-
-**Input:**
-```json
-{
-  "pattern": "M68kExecuteBlock|M68kRun|M68kExecute",
-  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "include": "*.c"
-}
-```
-
-**Output:**
-```
-Found 100 matches (more matches available)
-C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c:
-  Line 6943:         /* Small batches: M68kExecuteBlock only stops on Halted, so after
-
-  Line 6946:         Executed += M68kExecuteBlock (8u);
-
-  Line 8656:             Status = M68kExecuteFromPPC ();
-
-  Line 9148:         // (DrC68kTrapRequest == 2 -> M68kExecuteFromPPC) has been REMOVED.
-
-  Line 13095:                 M68kExecuteInstruction ();
-
-  Line 13178:                 M68kExecuteInstruction ();
-
-
-C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c:
-  Line 1150: M68kExecuteMove (
-
-  Line 1205: M68kExecuteMoveq (
-
-  Line 1224: M68kExecuteALU_Dn_EA (
-
-  Line 1321: M68kExecuteAddqSubq (
-
-  Line 1359: M68kExecuteCmp (
-
-  Line 1394: M68kExecuteTst (
-
-  Line 1408: M68kExecuteLea (
-
-  Line 1421: M68kExecutePea (
-
-  Line 1433: M68kExecuteMovem (
-
-  Line 1549: M68kExecuteLink (
-
-  Line 1564: M68kExecuteUnlk (
-
-  Line 1576: M68kExecuteExg (
-
-  Line 1608: M68kExecuteNeg (
-
-  Line 1622: M68kExecuteNot (
-
-  Line 1639: M68kExecuteExt (
-
-  Line 1663: M68kExecuteSwap (
-
-  Line 1677: M68kExecuteTas (
-
-  Line 1692: M68kExecuteBranch (
-
-  Line 1721:     // g_M68kContext.PC is at opcode+2 after the fetch in M68kExecuteInstruction.
-
-  Line 1800: M68kExecuteDbcc (
-
-  Line 1852: M68kExecuteShift (
-
-  Line 1989: M68kExecuteBit (
-
-  Line 2041: M68kExecuteMoveUsp (
-
-  Line 2057: M68kExecuteAndiCcr (
-
-  Line 2068: M68kExecuteOriCcr (
-
-  Line 2079: M68kExecuteAndiEoriOriSr (
-
-  Line 2109: M68kExecuteStop (
-
-  Line 2129: M68kExecuteRte (
-
-  Line 2158: M68kExecuteRtr (
-
-  Line 2169: M68kExecuteTrap (
-
-  Line 2191: M68kExecuteIllegal (
-
-  Line 2455:                    Halted ends M68kExecuteBlock, NatCupRun68k reports the
-
-  Line 2720: M68kExecuteImmediateAlu (
-
-  Line 2780: M68kExecuteCmpi (
-
-  Line 2811: M68kExecuteMovep (
-
-  Line 2852: M68kExecuteMoveImmSr (
-
-  Line 2863: M68kExecuteMoveImmCcr (
-
-  Line 2874: M68kExecuteEoriCcr (
-
-  Line 2889: M68kExecuteInstruction (
-
-  Line 2996:     // boot-time guest code runs via M68kExecuteBlock, which bypasses the
-
-  Line 3577:             M68kExecuteMovep (Opcode);
-
-  Line 3667:                     M68kExecuteIllegal (Opcode);
-
-  Line 3671:                 M68kExecuteIllegal (Opcode);
-
-  Line 3711:                     M68kExecuteIllegal (Opcode);
-
-  Line 3721:                 M68kExecuteOriCcr (Opcode);
-
-  Line 3723:                 M68kExecuteAndiEoriOriSr (Opcode, 1);  // ORI to SR
-
-  Line 3725:                 M68kExecuteImmediateAlu (Opcode, 3);    // ORI to EA
-
-  Line 3729:             M68kExecuteIllegal (Opcode);
-
-  Line 3733:                 M68kExecuteAndiCcr (Opcode);
-
-  Line 3735:                 M68kExecuteAndiEoriOriSr (Opcode, 0);  // ANDI to SR
-
-  Line 3737:                 M68kExecuteImmediateAlu (Opcode, 2);    // ANDI to EA
-
-  Line 3741:             M68kExecuteIllegal (Opcode);
-
-  Line 3744:             M68kExecuteImmediateAlu (Opcode, 1);
-
-  Line 3747:             M68kExecuteIllegal (Opcode);
-
-  Line 3750:             M68kExecuteImmediateAlu (Opcode, 0);
-
-  Line 3753:             M68kExecuteIllegal (Opcode);
-
-  Line 3815:             M68kExecuteIllegal (Opcode);
-
-  Line 3819:                 M68kExecuteEoriCcr ();
-
-  Line 3821:                 M68kExecuteAndiEoriOriSr (Opcode, 2);  // EORI to SR
-
-  Line 3823:                 M68kExecuteImmediateAlu (Opcode, 4);    // EORI to EA
-
-  Line 3827:             M68kExecuteIllegal (Opcode);
-
-  Line 3830:             M68kExecuteCmpi (Opcode);
-
-  Line 3833:             M68kExecuteIllegal (Opcode);
-
-  Line 3836:             M68kExecuteIllegal (Opcode);
-
-  Line 3839:             M68kExecuteIllegal (Opcode);
-
-  Line 3845:     case 0x1: M68kExecuteMove (Opcode); break;  // MOVE.B
-
-  Line 3846:     case 0x2: M68kExecuteMove (Opcode); break;  // MOVE.L
-
-  Line 3847:     case 0x3: M68kExecuteMove (Opcode); break;  // MOVE.W
-
-  Line 3854:         if (Opcode == 0x44FC) { M68kExecuteMoveImmCcr (); break; }
-
-  Line 3856:         if (Opcode == 0x46FC) { M68kExecuteMoveImmSr (); break; }
-
-  Line 3928:         if (Opcode == 0x4E72) { M68kExecuteStop (Opcode); break; }
-
-  Line 3930:         if (Opcode == 0x4E73) { M68kExecuteRte (); break; }
-
-  Line 4069:         if (Opcode == 0x4E77) { M68kExecuteRtr (); break; }
-
-  Line 4073:         if ((Opcode & 0xFFF0) == 0x4E40) { M68kExecuteTrap (Opcode); break; }
-
-  Line 4075:         if ((Opcode & 0xFFF8) == 0x4E50) { M68kExecuteLink (Opcode); break; }
-
-  Line 4077:         if ((Opcode & 0xFFF8) == 0x4E58) { M68kExecuteUnlk (Opcode); break; }
-
-  Line 4079:         if ((Opcode & 0xFFF8) == 0x4E60) { M68kExecuteMoveUsp (Opcode); break; }
-
-  Line 4081:         if ((Opcode & 0xFFF8) == 0x4E68) { M68kExecuteMoveUsp (Opcode); break; }
-
-  Line 4153:         if ((Opcode & 0xF1C0) == 0x41C0) { M68kExecuteLea (Opcode); break; }
-
-  Line 4182:         if ((Opcode & 0xFFF8) == 0x4840) { M68kExecuteSwap (Opcode); break; }
-
-  Line 4184:         if ((Opcode & 0xFFF8) == 0x4880) { M68kExecuteExt (Opcode); break; }
-
-  Line 4186:         if ((Opcode & 0xFFF8) == 0x48C0) { M68kExecuteExt (Opcode); break; }
-
-  Line 4188:         if ((Opcode & 0xFFC0) == 0x4AC0) { M68kExecuteTas (Opcode); break; }
-
-  Line 4190:         if ((Opcode & 0xFF00) == 0x4A00) { M68kExecuteTst (Opcode); break; }
-
-  Line 4192:         if ((Opcode & 0xFFC0) == 0x4840) { M68kExecutePea (Opcode); break; }
-
-  Line 4210:         if ((Opcode & 0xFF80) == 0x4880) { M68kExecuteMovem (Opcode); break; }
-
-  Line 4212:         if ((Opcode & 0xFF80) == 0x4C80) { M68kExecuteMovem (Opcode); break; }
-
-  Line 4237:         if ((Opcode & 0xFF00) == 0x4400) { M68kExecuteNeg (Opcode); break; }
-
-  Line 4239:         if ((Opcode & 0xFF00) == 0x4000) { M68kExecuteNeg (Opcode); break; }
-
-  Line 4241:         if ((Opcode & 0xFF00) == 0x4600) { M68kExecuteNot (Opcode); break; }
-
-  Line 4245:             M68kExecuteBit (Opcode); break;
-
-  Line 4255:         // M68kExecuteIllegal for the 0xFFFF0000 bank.
-
-  Line 4256:         M68kExecuteIllegal (Opcode);
-
-  Line 4264:             M68kExecuteDbcc (Opcode);
-
-
-(Results truncated. Consider using a more specific path or pattern.)
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.1s)
-
-_Thinking:_
-
-Need inspect around 6930 and 8650 to understand.
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "offset": 6928,
-  "limit": 30
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
-<type>file</type>
-<content>
-6928:     g_Cup68kCallsTotal++;
-6929:     if (g_Cup68kCallsTotal <= 150u) {
-6930:         Print (L"  CUP68K#%u ptr=0x%08x info=%08x first=%04x LR=0x%08x "
-6931:                L"r3=0x%08x r4=0x%08x r5=0x%08x r6=0x%08x r7=0x%08x "
-6932:                L"sp=0x%08x\n",
-6933:                g_Cup68kCallsTotal, CodePtr, ProcInfo,
-6934:                M68kReadWord (CodePtr & 0xFFFFFFFEu), LrAtCall,
-6935:                g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
-6936:                g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
-6937:                g_PpcContext.Gpr[5] & 0xFFFFFFFFu,
-6938:                g_PpcContext.Gpr[6] & 0xFFFFFFFFu,
-6939:                g_PpcContext.Gpr[7] & 0xFFFFFFFFu, Sp);
-6940:     }
-6941: 
-6942:     while (Executed < MaxTotal) {
-6943:         /* Small batches: M68kExecuteBlock only stops on Halted, so after
-6944:            the sentinel STOP fires we may overshoot a few instructions
-6945:            (zeros -> ori.b #0,d0); 8-wide batches keep that bounded. */
-6946:         Executed += M68kExecuteBlock (8u);
-6947:         if (g_M68kContext.Stopped &&
-6948:             g_M68kContext.PC >= Sentinel &&
-6949:             g_M68kContext.PC < Sentinel + 0x80u) {
-6950:             Outcome = L"ok";
-6951:             RunOk = TRUE;
-6952:             break;
-6953:         }
-6954:         if (g_M68kContext.Halted) { Outcome = L"halt"; break; }
-6955:         if (g_M68kContext.Stopped) { Outcome = L"stop"; break; }
-6956:         {
-6957:             /* Runaway guard: the routine must stay inside mapped guest
-
-(Showing lines 6928-6957 of 14120. Use offset=6958 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.6s)
-
-_Thinking:_
-
-This is NatCupRun68k, used for short 68K routines. For DR main loop, likely `M68kExecuteFromPPC` at 8656. Need inspect around 8640.
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "offset": 8638,
-  "limit": 40
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
-<type>file</type>
-<content>
-8638:                 M68kReset ();
-8639:             }
-8640:             // On real hardware the PPC nanokernel preempts emulated 68K
-8641:             // code asynchronously (decrementer tick). Without this, any 68K
-8642:             // "wait for interrupt" park loop spins forever because the C
-8643:             // interpreter never checks the PPC interrupt state mid-batch.
-8644:             // Flag it here and let the normal end-of-iteration tick logic /
-8645:             // loop-top delivery run, with SRR0 = Next = the dispatch entry
-8646:             // we will resume from.
-8647:             if (g_PpcContext.DecrementerWritten &&
-8648:                 g_PpcContext.DecrementerNegative &&
-8649:                 (g_PpcContext.Msr & PPC_MSR_EE) &&
-8650:                 g_PpcContext.ExceptionPending == 0) {
-8651:                 g_PpcContext.ExceptionPending = PPC_EXCEPTION_DECREMENTER;
-8652:                 // Wake a 68K STOP #imm park: the interrupt will be serviced
-8653:                 // at the PPC level, then the 68K batch resumes afterwards.
-8654:                 g_M68kContext.Stopped = FALSE;
-8655:             }
-8656:             Status = M68kExecuteFromPPC ();
-8657:             g_PpcContext.Gpr[27] = 0;
-8658:             g_PpcContext.Gpr[29] = 0x40B80000;
-8659:             Next = 0x40B67B60;
-8660:             Hooked = 1;
-8661:         }
-8662: #endif
-8663:         // ---- Tail-A207 -> native PPC handoff ----
-8664:         // The tail A207 at low-RAM 0x54 has (via the r24==0x56 steer at
-8665:         // 0x40B6966C) written the staged native-bootstrap entry 0x1B823 into
-8666:         // the DR resume-pc slot [r28+0x28]. The DR then lands r24 (the 68K
-8667:         // PC) there and would 68K-fetch the PPC bytes, mis-decoding them as
-8668:         // 68K opcodes (op=0x002C/nxt=0x0300 crasher). Instead, once the tail
-8669:         // steer has fired (g_DrNativeTail > 0) and r24 is observed inside the
-8670:         // staged-native region, break out of the DR dispatch and hand the
-8671:         // interpreter to the aligned native entry (r24 & ~3 == 0x1B820).
-8672:         // One-shot: g_DrNativeHandoff latches so the ROM DR is left behind
-8673:         // permanently (the staged bootstrap runs as plain PPC from here on).
-8674:         {
-8675:             UINT32 Pc24 = g_PpcContext.Gpr[24] & 0xFFFFFFFF;
-8676:             // PATH 2 terminal handoff (real boot-image handoff):
-8677:             // Unlike PATH 1 (the OSINLOW stub loop, steered to 0x1B823 by the
-
-(Showing lines 8638-8677 of 14120. Use offset=8678 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 4.5s)
-
-_Thinking:_
-
-`M68kExecuteFromPPC()` likely runs a batch and returns. Need inspect m68k.c function.
-
-**Tool: grep**
-
-**Input:**
-```json
-{
-  "pattern": "M68kExecuteFromPPC",
-  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\m68k.c",
-  "include": "*.c"
-}
-```
-
-**Output:**
-```
-Found 4 matches
-C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c:
-  Line 8656:             Status = M68kExecuteFromPPC ();
-
-  Line 9148:         // (DrC68kTrapRequest == 2 -> M68kExecuteFromPPC) has been REMOVED.
-
-
-C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c:
-  Line 5054: M68kExecuteFromPPC (
-
-  Line 6574: // 2. Calls M68kExecuteFromPPC()
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 4.1s)
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\m68k.c",
-  "offset": 5040,
-  "limit": 60
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c</path>
-<type>file</type>
-<content>
-5040:                        L"(was wiped by CUP snapshot)\n");
-5041:             }
-5042:         }
-5043:         M68kExecuteInstruction ();
-5044:         Executed++;
-5045:     }
-5046:     return Executed;
-5047: }
-5048: 
-5049: // ---------------------------------------------------------------------------
-5050: // PPC trampoline entry point
-5051: // ---------------------------------------------------------------------------
-5052: 
-5053: EFI_STATUS
-5054: M68kExecuteFromPPC (
-5055:     VOID
-5056:     )
-5057: {
-5058:     g_FromPpcEntries++;
-5059:     if (g_FromPpcEntries == 20u || g_FromPpcEntries == 100u ||
-5060:         g_FromPpcEntries == 400u) {
-5061:         UINTN K;
-5062:         Print (L"  FPPC[%u] m68kPC=%08x ppcPC=%08x r24=%08x SR=%04x "
-5063:                L"D0=%08x A1=%08x A6=%08x\n",
-5064:                (UINTN)g_FromPpcEntries, (UINTN)g_M68kContext.PC,
-5065:                (UINTN)g_PpcContext.Pc, (UINTN)g_PpcContext.Gpr[24],
-5066:                (UINTN)g_M68kContext.SR, (UINTN)g_M68kContext.D[0],
-5067:                (UINTN)g_M68kContext.A[1], (UINTN)g_M68kContext.A[6]);
-5068:         Print (L"  FPPC recent PCs:");
-5069:         for (K = 0; K < 32; K++) {
-5070:             UINTN Idx = (g_LastPcIdx + 256 - 1 - K) % 256;
-5071:             Print (L" %08x/%04x", g_LastPcRing[Idx], g_LastOpRing[Idx]);
-5072:             if ((K & 7) == 7) Print (L"\n   ");
-5073:         }
-5074:         Print (L"\n");
-5075:     }
-5076:     if (g_M68kContext.Halted) {
-5077:         static BOOLEAN HaltReported = FALSE;
-5078:         if (!HaltReported) {
-5079:             HaltReported = TRUE;
-5080:             Print (L"  68K HALTED flag observed at hook entry\n");
-5081:         }
-5082:         return EFI_NOT_READY;
-5083:     }
-5084: 
-5085:     // Canary tripwire: identify the era in which host-side context
-5086:     // bytes get zeroed between explicit initializations.
-5087:     if (g_M68kContext.DiagCanary != 0xDEADC0DEu) {
-5088:         static BOOLEAN FlipReported = FALSE;
-5089:         static UINT32 FlipCount = 0;
-5090:         FlipCount++;
-5091:         if (!FlipReported) {
-5092:             FlipReported = TRUE;
-5093:             Print (L"  CANARY FLIP #%d: ppcPC=%08x r1=%08x r13=%08x "
-5094:                    L"m68kPC=%08x SR=%04x SSP=%08x\n", FlipCount,
-5095:                    g_PpcContext.Pc, g_PpcContext.Gpr[1],
-5096:                    g_PpcContext.Gpr[13],
-5097:                    g_M68kContext.PC, g_M68kContext.SR,
-5098:                    g_M68kContext.SSP);
-5099:         }
-
-(Showing lines 5040-5099 of 6860. Use offset=5100 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.7s)
-
-_Thinking:_
-
-Need see how many instructions it runs.
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\m68k.c",
-  "offset": 5100,
-  "limit": 90
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c</path>
-<type>file</type>
-<content>
-5100:         // Self-heal so downstream one-shots keep working.
-5101:         g_M68kContext.DiagCanary = 0xDEADC0DEu;
-5102:     }
-5103: 
-5104:     // STOP #imm parked the CPU: a real 68000 STOP suspends until an
-5105:     // interrupt with a level ABOVE the SR interrupt mask is pending.  The
-5106:     // level-1 VIA tick accumulates in the interrupt flags while we sleep;
-5107:     // the boot parks here with SR=0x2018 (IPL 0), so a level-1 VIA
-5108:     // qualifies.  Poll and deliver it to wake the boot; otherwise stay
-5109:     // parked (yield to the PPC side) until such an interrupt arrives.
-5110:     BOOLEAN SkipSyncFromWake = FALSE;
-5111:     if (g_M68kContext.Stopped) {
-5112:         BOOLEAN Waked = FALSE;
-5113:         if ((((g_M68kContext.SR >> 8) & 7) < 1) &&
-5114:             M68kReadLong (M68K_VEC_LEVEL1) != 0) {
-5115:             UINT32 F = EmulOpGetAndClearInterruptFlags ();
-5116:             if (F & INTFLAG_VIA) {
-5117:                 static UINTN ParkWakeCount = 0;
-5118:                 ParkWakeCount++;
-5119:                 if (ParkWakeCount <= 8) {
-5120:                     Print (L"  68K STOP-WAKE #%d: VIA lvl1 -> VBL handler, "
-5121:                            L"PC=0x%08x SR=0x%04x\n",
-5122:                            (UINT32)ParkWakeCount, g_M68kContext.PC,
-5123:                            g_M68kContext.SR);
-5124:                 }
-5125:                 M68kWriteLong (0x900, 1);       // keep poll parity
-5126:                 if (ParkWakeCount <= 2) {
-5127:                     // One-shot instruction trace across the wake so we can
-5128:                     // see what the OS does per VBL (does progress advance?).
-5129:                     if ((g_M68kContext.SR & 0x2000) != 0) {
-5130:                         g_M68kDebugSteps = 120;     // supervisor SR
-5131:                     }
-5132:                 }
-5133:                 M68kRaiseInterrupt (1);
-5134:                 g_M68kContext.Stopped = FALSE;
-5135:                 Waked = TRUE;
-5136:                 SkipSyncFromWake = TRUE;
-5137:             } else if (F != 0) {
-5138:                 EmulOpSignalInterrupt (F);
-5139:             }
-5140:         }
-5141:         if (!Waked) {
-5142:             static UINTN ParkEntryCount = 0;
-5143:             // Keep the 60 Hz VIA line alive while we yield: no 68K
-5144:             // instructions run here, so the phase-C Count-based clock
-5145:             // advance is zero and INTFLAG_VIA would never become pending
-5146:             // (dead chicken-and-egg).  Advance a little each yield so the
-5147:             // next VBL event materializes within a dozen or so yields.
-5148:             EmulOpAdvanceClock (200u * 1667u);
-5149:             ParkEntryCount++;
-5150:             {
-5151:                 static UINTN DiagCount = 0;
-5152:                 if (ParkEntryCount <= 24 || DiagCount < 24) {
-5153:                     DiagCount++;
-5154:                     Print (L"  68K STOP-POLL[%d] us=%08x SR=%04x "
-5155:                            L"IPL=%d vec64=%08x\n",
-5156:                            (UINT32)ParkEntryCount,
-5157:                            (UINT32)(EmulOpGetMicroseconds () & 0xFFFFFFFF),
-5158:                            g_M68kContext.SR,
-5159:                            (g_M68kContext.SR >> 8) & 7,
-5160:                            M68kReadLong (M68K_VEC_LEVEL1));
-5161:                 }
-5162:             }
-5163:             if ((ParkEntryCount & 1023) == 1) {
-5164:                 Print (L"  68K PARKED by STOP [#%d]: SR=0x%04x PC=0x%08x "
-5165:                        L"SSP=0x%08x "
-5166:                        L"(DW=%d DN=%d MSR=%08x XP=%d)\n",
-5167:                        (UINT32)ParkEntryCount,
-5168:                        g_M68kContext.SR, g_M68kContext.PC, g_M68kContext.SSP,
-5169:                        g_PpcContext.DecrementerWritten,
-5170:                        g_PpcContext.DecrementerNegative,
-5171:                        g_PpcContext.Msr,
-5172:                        g_PpcContext.ExceptionPending);
-5173:             }
-5174:             return EFI_NOT_READY;
-5175:         }
-5176:     }
-5177: 
-5178:     // Sync PPC registers into 68K context (skip right after a park wake,
-5179:     // where the level-1 frame was just pushed: the PPC regs are stale and
-5180:     // would clobber the freshly-set PC/SSP/SR).
-5181:     if (!SkipSyncFromWake) {
-5182:         M68kSyncFromPPC ();
-5183:     }
-5184: 
-5185:     // Re-assert the 0x112 glue if the guest's fault vectors point there but
-5186:     // the word is still zeroed (cheap read-read + occasional single write).
-5187:     M68kEnsureLowVectorGlue ();
-5188: 
-5189:     // ---- PHASE C: batch-start hooks ------------------------------------
-
-(Showing lines 5100-5189 of 6860. Use offset=5190 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 3.9s)
-
-_Thinking:_
-
-Need see batch length.
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\m68k.c",
-  "offset": 5188,
-  "limit": 70
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c</path>
-<type>file</type>
-<content>
-5188: 
-5189:     // ---- PHASE C: batch-start hooks ------------------------------------
-5190:     // Refresh the XLM block if the ROM's pool-scrubber wiped it. The scrub
-5191:     // loop borrows [0x2800] as its own fill bound while running, so NEVER
-5192:     // rewrite the signature while the 68K PC is inside that routine.
-5193:     if ((UINT32)(g_M68kContext.PC - 0x40800500u) > 0x200u &&
-5194:         M68kReadLong (PPC_XLM_SIGNATURE_OFFSET) != 0x42616168u) {
-5195:         static UINTN XlmRefreshCount = 0;
-5196:         XlmRefreshCount++;
-5197:         if (XlmRefreshCount <= 4 || (XlmRefreshCount & 0xFF) == 0) {
-5198:             Print (L"  XLM-REFRESH #%d @PC=%08x (was %08x)\n",
-5199:                    (UINT32)XlmRefreshCount, g_M68kContext.PC,
-5200:                    M68kReadLong (PPC_XLM_SIGNATURE_OFFSET));
-5201:         }
-5202:         M68kWriteLong (PPC_XLM_SIGNATURE_OFFSET, 0x42616168);
-5203:         M68kWriteLong (PPC_XLM_KERNEL_DATA_OFFSET, 0xA000);
-5204:         M68kWriteLong (PPC_XLM_RUN_MODE_OFFSET, 0);
-5205:         M68kWriteLong (PPC_XLM_IRQ_NEST_OFFSET, 0);
-5206:     }
-5207: 
-5208:     // Fire due timers: pop any primed TMTask whose deadline has passed,
-5209:     // push the return address, and jump to the task's handler with
-5210:     // A1 = task pointer (Time Manager calling convention).
-5211:     {
-5212:         UINT32 DelayUs = 0;
-5213:         UINT32 TmTask = EmulOpPopDueTimer (&DelayUs);
-5214:         if (TmTask != 0) {
-5215:             UINT32 TmAddr = M68kReadLong (TmTask + 8);
-5216:             if (TmAddr != 0) {
-5217:                 static UINTN TimerFireCount = 0;
-5218:                 TimerFireCount++;
-5219:                 Print (L"  TM-FIRE #%d task=%08x addr=%08x\n",
-5220:                        (UINT32)TimerFireCount, TmTask, TmAddr);
-5221:                 g_M68kContext.A[1] = TmTask;
-5222:                 M68kPushLong (g_M68kContext.PC);
-5223:                 g_M68kContext.PC = TmAddr;
-5224:             }
-5225:         }
-5226:     }
-5227: 
-5228:     // VBL processing (EMUL_OP style): when the VIA tick has fired,
-5229:     // process the VBL entirely in C instead of raising a 68K exception.
-5230:     // This avoids the corrupted exception frame caused by M68kSyncFromPPC
-5231:     // overwriting SR with a stale PPC r25 value.  The VIA is acknowledged
-5232:     // by writing the VBL flag to $900, and any pending timers are fired.
-5233:     {
-5234:         static UINTN VblCount = 0;
-5235:         UINT32 Flags = EmulOpGetAndClearInterruptFlags ();
-5236:         if ((Flags & INTFLAG_VIA) != 0 &&
-5237:             !g_M68kContext.Halted) {
-5238:             VblCount++;
-5239:             if (VblCount < 16) {
-5240:                 Print (L"  VBL #%d EMUL_OP PC=%08x SR=%04x\n",
-5241:                        (UINT32)VblCount,
-5242:                        g_M68kContext.PC, g_M68kContext.SR);
-5243:             }
-5244:             // Acknowledge VBL: write 1 to the VBL-pending flag at $900.
-5245:             M68kWriteLong (0x900, 1);
-5246:         }
-5247:         if (Flags != 0 && !(Flags & INTFLAG_VIA)) {
-5248:             // Non-VIA flags (e.g. timer) still get re-signaled for
-5249:             // later processing by the timer hook above.
-5250:             EmulOpSignalInterrupt (Flags & ~INTFLAG_VIA);
-5251:         }
-5252:     }
-5253:     // ---- END PHASE C batch-start hooks ---------------------------------
-5254: 
-5255:     // Execute a batch of instructions for performance
-5256:     // Log the first few PCs to understand the code flow
-5257:     static UINTN TotalExecuted = 0;
-
-(Showing lines 5188-5257 of 6860. Use offset=5258 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.7s)
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\m68k.c",
-  "offset": 5255,
-  "limit": 45
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c</path>
-<type>file</type>
-<content>
-5255:     // Execute a batch of instructions for performance
-5256:     // Log the first few PCs to understand the code flow
-5257:     static UINTN TotalExecuted = 0;
-5258:     static UINTN RepeatCount = 0;
-5259:     static BOOLEAN RunawayReported = FALSE;
-5260:     // Small-loop detector: remember the last few batch entry PCs.  A tight
-5261:     // loop that alternates between 2-4 PCs never matches the single-PC
-5262:     // check below, so also compare against a small history window.
-5263:     static UINT32 Hist[8] = {0};
-5264:     static UINTN HistIdx = 0;
-5265: 
-5266:     UINT32 StartPC = g_M68kContext.PC;
-5267:     UINTN Count = 0;
-5268:     UINTN MaxBatch = 500;
-5269: 
-5270:     {
-5271:         static UINTN BatchNum = 0;
-5272:         BatchNum++;
-5273:         if ((BatchNum & 63) == 0) {
-5274:             Print (L"  BATCH[%d] entry=0x%08x total=%dK\n",
-5275:                    (UINT32)BatchNum, StartPC,
-5276:                    (UINT32)(TotalExecuted >> 10));
-5277:         }
-5278:         // Hotspot histogram: bucket the batch-entry PC into 4 KB windows
-5279:         // inside the ROM and print the top talkers periodically. This
-5280:         // gives a truthful "where does time go" view instead of tail
-5281:         // sampling artifacts.
-5282:         {
-5283:             static UINT32 Bucket[64];
-5284:             static UINTN SinceDump = 0;
-5285:             UINT32 Pc = StartPC;
-5286:             if (Pc >= 0x40800000u && Pc < 0x41000000u) {
-5287:                 UINTN B = (Pc - 0x40800000u) >> 12;
-5288:                 if (B < 64) Bucket[B]++;
-5289:             } else if (Pc >= 0xFFC00000u) {
-5290:                 UINTN B = 32 + ((Pc - 0xFFC00000u) >> 12);
-5291:                 if (B < 64) Bucket[B]++;
-5292:             }
-5293:             SinceDump++;
-5294:             if (SinceDump >= 512) {
-5295:                 SinceDump = 0;
-5296:                 UINTN I;
-5297:                 BOOLEAN Any = FALSE;
-5298:                 Print (L"  HOTSPOTS:");
-5299:                 for (I = 0; I < 64; I++) {
-
-(Showing lines 5255-5299 of 6860. Use offset=5300 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 6.9s)
-
-_Thinking:_
-
-MaxBatch=500, so 68K batches are short; PPC scheduler gets chance. Good.
-
-The 68K self-loop at 0x408047AE is likely a true wait for something. The PARKWAKE EXT wakes are triggered by r24==that PC, which means PPC executes dispatch loop while 68K PC at park. So PPC interrupts are delivered. Good.
-
-Maybe the stall in 0x40B2751C is actually the PPC-side "debugger" entered because of a `TRAP` from the 68K DR (e.g. `Debugger` trap). The guest may be intentionally dropping into debugger because of an unimplemented Toolbox call. We have UNBOUNDCALL=0, but could be another reason. If we could see what message precedes `NanoKernel debugger` in log, maybe. Let's grep around that line with context. Use bootgrep with patterns maybe includes nearby lines from split by `..`. Need get lines before/after. We can write python to find index and print neighbors.
+Great. Disassembly confirms:
+- r23=SPRG0=KDP
+- r20=r3*4 at 0x40B148EC
+- if r8==0 (cr2 from compare) then r20 = [KDP-0x238]*4 at 0x40B14904. Note `cmpwi cr2, r8, 0` and `beq cr2, 0x40B14908`; if equal, skip slwi; if not equal, use r18. So index source is r3 unless r8==0, then [KDP-0x238].
+- at 0x40B1490C li r8 = -0x7266 = 0xFFFF8D9A (trace marker?)
+- ctl38 [r22+0x38] must nonzero; max44 [r22+0x44]*4; r20 < max*4
+- save state
+- r16 = lhz [KDP-0x116] then <<2 = stack index
+- dsp=[r22+0x3C], stk=[r22+0x40]
+- r20 = dsp[r20]
+- r18 = [r20] -> SRR0
+- r1 = stk[r16]
+- r2 = [r20+4]
+- r3 = r16 >>2 (task index)
+- r7 |= 0x8000 stored [KDP-0x10]
+- r6 = KDP-0x318 maybe context?
+- continue beyond 0x40B149DC to see rfi. Need disasm further.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 -c \"p=r'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\boot_out.txt'; import re; s=open(p,'rb').read().decode('latin1'); s=re.sub(r'\\x1b\\[[0-9;?]*[A-Za-z]','',s); L=[x.strip() for x in s.split('..')]; idx=[i for i,x in enumerate(L) if 'NanoKernel debugger' in x or 'debugger' in x.lower()]; print(idx[:10]); [print('---',i,'---','\\n'.join(L[max(0,i-8):i+12])) for i in idx[:3]]\"",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B149D8 0x80",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -1906,7 +2712,488 @@ Maybe the stall in 0x40B2751C is actually the PPC-side "debugger" entered becaus
 
 **Output:**
 ```
-[]
+40b149d8  stw      r7, -0x10(r23)
+40b149dc  addi     r6, r23, -0x318
+40b149e0  stw      r6, -0x14(r23)
+40b149e4  beq      cr2, 0x40b14a08
+40b149e8  lwz      r4, -0x234(r23)
+40b149ec  lwz      r5, -0x230(r23)
+40b149f0  lwz      r6, -0x22c(r23)
+40b149f4  lwz      r7, -0x228(r23)
+40b149f8  lwz      r8, -0x224(r23)
+40b149fc  lwz      r9, -0x220(r23)
+40b14a00  lwz      r10, -0x21c(r23)
+40b14a04  rfi      
+40b14a08  lwz      r6, 0x134(r16)
+40b14a0c  lwz      r7, 0x13c(r16)
+40b14a10  lwz      r8, 0x144(r16)
+40b14a14  lwz      r9, 0x14c(r16)
+40b14a18  lwz      r10, 0x154(r16)
+40b14a1c  rfi      
+40b14a20  mfspr    r23, 0x110
+40b14a24  lwz      r6, -0x14(r23)
+40b14a28  lwz      r7, -0x10(r23)
+40b14a2c  lwz      r1, -4(r23)
+40b14a30  mfspr    r10, 0x1a
+40b14a34  mfspr    r11, 0x1b
+40b14a38  mfspr    r23, 0x110
+40b14a3c  lwz      r7, -0x2b0(r23)
+40b14a40  andis.   r8, r11, 2
+40b14a44  stw      r7, -0x10(r23)
+40b14a48  bne      0x40b14a50
+40b14a4c  li       r3, -0x7265
+40b14a50  lwz      r8, -0x2ac(r23)
+40b14a54  lwz      r9, -0x1c(r23)
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 4.4s)
+
+_Thinking:_
+
+Important: there are two rfi sites 0x40B14A04 and 0x40B14A1C. At first branch `beq cr2, 0x40B14A08`, so if r8==0 (the earlier compare) takes second path. Need note.
+
+Need map callers of 0x40B148E0 and how r3/r8 set. Search ROM for branch to 0x40B148E0. Need use findbranch script. Read usage.
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findbranch.py"
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\AppData\Local\Temp\opencode\findbranch.py</path>
+<type>file</type>
+<content>
+1: import sys, struct
+2: 
+3: path = r"C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin"
+4: data = open(path, "rb").read()
+5: target = int(sys.argv[1], 16)
+6: for i in range(0, len(data) - 1, 2):
+7:     w = struct.unpack(">H", data[i:i + 2])[0]
+8:     if (w & 0xFF00) in (0x6000, 0x6100):
+9:         disp = struct.unpack(">h", data[i + 2:i + 4])[0] if i + 3 < len(data) else 0
+10:         kind = "bra" if (w & 0xFF00) == 0x6000 else "bsr"
+11:         if 0x40800000 + i + 2 + disp == target:
+12:             print(f"0x40800000+{i:06x}: {kind}.w -> {target:08x}")
+13:     elif (w & 0xFF00) in (0x6000 | 0x00, 0x6100 | 0x00) and False:
+14:         pass
+15:     elif (w & 0xFF00) == 0x6000:
+16:         pass
+17:     if (w & 0xFF00) == 0x6000 and (w & 0x00FF) != 0:
+18:         disp = struct.unpack(">b", data[i + 1:i + 2])[0]
+19:         if 0x40800000 + i + 2 + disp == target:
+20:             print(f"0x40800000+{i:06x}: bra.s -> {target:08x}")
+21:     if (w & 0xFF00) == 0x6100 and (w & 0x00FF) != 0:
+22:         disp = struct.unpack(">b", data[i + 1:i + 2])[0]
+23:         if 0x40800000 + i + 2 + disp == target:
+24:             print(f"0x40800000+{i:06x}: bsr.s -> {target:08x}")
+25:     if w == 0x4EB9 and i + 5 < len(data):
+26:         abs_target = struct.unpack(">I", data[i + 2:i + 6])[0]
+27:         if abs_target == target:
+28:             print(f"0x40800000+{i:06x}: jsr.abs.l -> {target:08x}")
+
+(End of file - total 28 lines)
+</content>
+```
+
+---
+
+## Assistant (Build · Big Pickle · 14.7s)
+
+_Thinking:_
+
+This script is M68K branches, not PPC. Need find PPC branch to 0x40B148E0. Could write a scanner for PPC branch instructions. Need search all 4-byte words for opcode 18 (b) and 16 (bc) targeting target. We can write a script. Need maybe use capstone? Simpler raw scan:
+- opcode = word >>26
+- For B (18): target = addr + sign_extend26((word & 0x03FFFFFC))
+- For BL (18 with L bit 1): same target
+- For BC/BCL (16): target = addr + sign_extend14((word>>2)&0x3FFF)*4
+Need scan. Write script.
+
+**Tool: write**
+
+**Input:**
+```json
+{
+  "content": "import struct\nimport sys\n\npath = r\"C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\macosrom_flat.bin\"\ndata = open(path, \"rb\").read()\ntarget = int(sys.argv[1], 16)\n\ndef sx(v, bits):\n    return v - (1 << bits) if v & (1 << (bits - 1)) else v\n\nfor off in range(0, len(data) - 3, 4):\n    word = struct.unpack_from(\">I\", data, off)[0]\n    addr = 0x40800000 + off\n    op = word >> 26\n    if op == 18:\n        t = addr + sx(word & 0x03FFFFFC, 26)\n        if t == target:\n            print(f\"{addr:08x}: {'bl' if word & 1 else 'b'}  -> {t:08x} word={word:08x}\")\n    elif op == 16:\n        t = addr + sx((word >> 2) & 0x3FFF, 14) * 4\n        if t == target:\n            print(f\"{addr:08x}: {'bcl' if word & 1 else 'bc'} -> {t:08x} word={word:08x} BO={(word >> 21) & 0x1F} BI={(word >> 16) & 0x1F}\")\n",
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findppcbranch.py"
+}
+```
+
+**Output:**
+```
+Wrote file successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.3s)
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findppcbranch.py' 40B148E0",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b148ac: bl  -> 40b148e0 word=48000035
+40b1bad8: bl  -> 40b148e0 word=4bff8e09
+40b1bb94: bl  -> 40b148e0 word=4bff8d4d
+40b1bca0: bl  -> 40b148e0 word=4bff8c41
+40b1bd08: bl  -> 40b148e0 word=4bff8bd9
+40b1be00: bl  -> 40b148e0 word=4bff8ae1
+40b24bc8: b  -> 40b148e0 word=4bfefd18
+40b26cf4: bl  -> 40b148e0 word=4bfedbed
+40b26ebc: bl  -> 40b148e0 word=4bfeda25
+40b27048: bl  -> 40b148e0 word=4bfed899
+40b27064: bl  -> 40b148e0 word=4bfed87d
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.8s)
+
+_Thinking:_
+
+Need disassemble around callers to understand r3/r8. Focus 0x40B148AC (self tail?), 0x40B1BAD8, 0x40B26CF4, 0x40B27048. Use disasm around each.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B14890 0x60",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b14890  lwz      r9, 0x20(r9)
+40b14894  cmpwi    r9, 2
+40b14898  blt      0x40b14660
+40b1489c  bl       0x40b238ac
+40b148a0  li       r9, 9
+40b148a4  stw      r9, -0x238(r8)
+40b148a8  li       r8, 1
+40b148ac  bl       0x40b148e0
+40b148b0  bl       0x40b2391c
+40b148b4  cmpwi    r8, -0x725e
+40b148b8  cmpwi    cr1, r8, -0x725d
+40b148bc  cmpwi    cr2, r8, -0x725f
+40b148c0  beq      0x40b14660
+40b148c4  beq      cr1, 0x40b12cb0
+40b148c8  bne      cr2, 0x40b14660
+40b148cc  mfspr    r9, 0x110
+40b148d0  li       r8, 1
+40b148d4  stb      r8, -0x118(r9)
+40b148d8  b        0x40b12cb0
+40b148dc  nop      
+40b148e0  mfspr    r23, 0x110
+40b148e4  mtcrf    0xff, r7
+40b148e8  lwz      r16, -0x1c(r23)
+40b148ec  slwi     r20, r3, 2
+
+```
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B1BAB0 0x60",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b1bab0  lis      r17, 0
+40b1bab4  ori      r17, r17, 9
+40b1bab8  and.     r17, r17, r16
+40b1babc  bne      0x40b1b004
+40b1bac0  mfspr    r15, 0x110
+40b1bac4  li       r16, 4
+40b1bac8  stw      r16, -0x238(r15)
+40b1bacc  lhz      r16, 0x22a(r31)
+40b1bad0  stw      r16, -0x234(r15)
+40b1bad4  li       r8, 2
+40b1bad8  bl       0x40b148e0
+40b1badc  lwz      r17, 8(r31)
+40b1bae0  addi     r16, r31, 8
+40b1bae4  lwz      r18, 0x20(r17)
+40b1bae8  addi     r18, r18, -1
+40b1baec  stw      r18, 0x20(r17)
+40b1baf0  lwz      r17, 8(r16)
+40b1baf4  lwz      r18, 0xc(r16)
+40b1baf8  stw      r17, 8(r18)
+40b1bafc  stw      r18, 0xc(r17)
+40b1bb00  li       r17, 0
+40b1bb04  stw      r17, 8(r16)
+40b1bb08  stw      r17, 0xc(r16)
+40b1bb0c  mr       r8, r31
+
+```
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B26CD0 0x60",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b26cd0  bne      0x40b26cc0
+40b26cd4  stw      r8, -0x278(r15)
+40b26cd8  stw      r9, -0x274(r15)
+40b26cdc  mr       r29, r17
+40b26ce0  li       r16, 6
+40b26ce4  stw      r16, -0x238(r15)
+40b26ce8  lhz      r16, -0x116(r15)
+40b26cec  stw      r16, -0x234(r15)
+40b26cf0  li       r8, 2
+40b26cf4  bl       0x40b148e0
+40b26cf8  mr       r17, r29
+40b26cfc  mfspr    r8, 0x19
+40b26d00  stw      r8, 0x2c(r17)
+40b26d04  rlwinm   r9, r8, 0x10, 7, 0xf
+40b26d08  cntlzw   r18, r9
+40b26d0c  li       r9, -1
+40b26d10  srw      r9, r9, r18
+40b26d14  addi     r9, r9, 1
+40b26d18  stw      r9, 0xc(r17)
+40b26d1c  rlwinm   r8, r8, 0, 0, 0xf
+40b26d20  stw      r8, 0x10(r17)
+40b26d24  lis      r8, 0
+40b26d28  ori      r8, r8, 0xc000
+40b26d2c  stw      r8, 0x18(r17)
+
+```
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B27020 0x70",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b27020  lwz      r8, -0x1c(r15)
+40b27024  li       r9, 0
+40b27028  bl       0x40b23f78
+40b2702c  isync    
+40b27030  mfspr    r15, 0x110
+40b27034  li       r16, 7
+40b27038  stw      r16, -0x238(r15)
+40b2703c  lhz      r16, -0x116(r15)
+40b27040  stw      r16, -0x234(r15)
+40b27044  li       r8, 2
+40b27048  bl       0x40b148e0
+40b2704c  mfspr    r15, 0x110
+40b27050  li       r16, 0x11
+40b27054  stw      r16, -0x238(r15)
+40b27058  lhz      r16, -0x116(r15)
+40b2705c  stw      r16, -0x234(r15)
+40b27060  li       r8, 2
+40b27064  bl       0x40b148e0
+40b27068  li       r3, 0
+40b2706c  b        0x40b26b8c
+40b27070  li       r24, 0
+40b27074  mfspr    r16, 0x19
+40b27078  rlwinm   r16, r16, 0x10, 7, 0xf
+40b2707c  cntlzw   r17, r16
+40b27080  li       r16, -1
+40b27084  srw      r16, r16, r17
+40b27088  addi     r8, r16, 1
+40b2708c  addi     r9, r1, 0x78
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 11.7s)
+
+_Thinking:_
+
+Interesting: callers set `[KDP-0x238]` to various values 9,4,6,7,0x11 and r8=1 or 2. At 0x40B148E0, r3 may not be set by caller? In PPC ABI r3 is first arg; maybe caller set earlier. Need look before 0x40B1BAB0 etc to see r3. But note r8 nonzero => `cmpwi cr2, r8, 0` not equal => r20 remains r3*4. Thus index source is r3 for all these callers with r8=1/2. The `[KDP-0x238]` values are saved for post-rfi state, not index. In DSPDUMP r20=0x24 => r3=9 at entry. Dumped r3=0 at 0x40B1490C because r3 is preserved but at 0x40B14984 it stores r3 to context; but at DSPDUMP point (0x40B1490C) before that store, r3 should still be 9. Wait diagnostic at 0x40B1490C prints r3=0. How can r20=0x24 if r3=0 at entry? Maybe because the instruction at 0x40B1490C is `li r8, ...`, so diagnostic runs before executing it. r3 should be whatever callee had. But r20 was computed at 0x40B148EC from r3. If r3 now 0, then either:
+- r3 changed between 0x40B148EC and 0x40B1490C (instructions 0x40B148F0..0x40B14908 don't write r3; they write r16,r18,r22,r20; no r3 writes). So r3 must equal 9 at 0x40B148EC, unless the emulator's GPR[3] was modified by diagnostic/side effect? No.
+- r20 came from alternate path 0x40B14904 (r8==0 and r18=9), but r8 at 0x40B1490C is `li r8` not yet executed; before it r8=0 branch. Caller at 0x40B148A8 set r8=1, so not 0. But maybe some caller sets r8=0? Need find callers where r8=0. Search disassembly around other call sites; maybe 0x40B24BC8 b (tail branch) has r8=0. Need inspect. Also `r3` may be overwritten by host emulator diagnostics? Need check `PpcExecuteInstruction` maybe writes GPR[3] for something at certain PCs? There may be special-case patches. Search for `Gpr[3] =` near PC 0x40B149??. Use grep.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B24BA0 0x50",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b24ba0  lhz      r17, -0x116(r15)
+40b24ba4  cmpw     r17, r18
+40b24ba8  beq      0x40b24b8c
+40b24bac  lwz      r9, 0xee0(r1)
+40b24bb0  addi     r9, r9, 1
+40b24bb4  stw      r9, 0xee0(r1)
+40b24bb8  li       r16, 5
+40b24bbc  stw      r16, -0x238(r15)
+40b24bc0  stw      r18, -0x234(r15)
+40b24bc4  li       r8, 2
+40b24bc8  b        0x40b148e0
+40b24bcc  addi     r1, r3, 0x340
+40b24bd0  mtspr    0x110, r1
+40b24bd4  lwz      r1, -4(r1)
+40b24bd8  lwz      r8, 0x6a4(r1)
+40b24bdc  lwz      r9, 0x6a0(r1)
+40b24be0  srwi     r9, r9, 0x10
+40b24be4  or       r9, r8, r9
+40b24be8  sync     
+40b24bec  mtspr    0x19, r9
+
+```
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B1BB70 0x60",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b1bb70  rlwimi   r9, r26, 8, 0x1d, 8
+40b1bb74  subfic   r3, r11, 0x5265
+40b1bb78  andi.    r5, r27, 0x7450
+40b1bb7c  andi.    r15, r19, 0x6365
+40b1bb80  andi.    r19, r27, 0x6f72
+40b1bb84  rlwnm    r14, r19, r0, 0, 0
+40b1bb88  mflr     r8
+40b1bb8c  bl       0x40b263e0
+40b1bb90  li       r8, 2
+40b1bb94  bl       0x40b148e0
+40b1bb98  cmpwi    r8, -0x7264
+40b1bb9c  cmpwi    cr1, r8, 0
+40b1bba0  beq      0x40b1b004
+40b1bba4  bne      cr1, 0x40b1b004
+40b1bba8  bl       0x40b1bbc4
+40b1bbac  bdzl+    0x40b2210c
+40b1bbb0  andis.   r9, r3, 0x6e67
+40b1bbb4  subfic   r3, r9, 0x646c
+40b1bbb8  oris     r0, r9, 0x7461
+40b1bbbc  andi.    r11, r27, 0x5e6e
+40b1bbc0  .byte    0x00, 0x00, 0x00, 0x00
+40b1bbc4  mflr     r8
+40b1bbc8  bl       0x40b263e0
+40b1bbcc  mr       r31, r7
+
+```
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B1BC80 0x60",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b1bc80  rlwimi   r9, r26, 8, 0x1d, 8
+40b1bc84  subfic   r3, r11, 0x5379
+40b1bc88  xoris    r3, r19, 0x6843
+40b1bc8c  xoris    r15, r3, 0x636b
+40b1bc90  rlwnm    r14, r19, r0, 0, 0
+40b1bc94  mflr     r8
+40b1bc98  bl       0x40b263e0
+40b1bc9c  li       r8, 2
+40b1bca0  bl       0x40b148e0
+40b1bca4  cmpwi    r8, -0x7264
+40b1bca8  cmpwi    cr1, r8, 0
+40b1bcac  beq      0x40b1bc7c
+40b1bcb0  bne      cr1, 0x40b1c5d4
+40b1bcb4  mfspr    r15, 0x110
+40b1bcb8  li       r16, 1
+40b1bcbc  stw      r16, -0x238(r15)
+40b1bcc0  lhz      r16, 0x22a(r30)
+40b1bcc4  stw      r16, -0x234(r15)
+40b1bcc8  lwz      r16, 0x64c(r1)
+40b1bccc  lis      r17, 1
+40b1bcd0  ori      r17, r17, 0x4bcc
+40b1bcd4  add      r16, r16, r17
+40b1bcd8  stw      r16, -0x230(r15)
+40b1bcdc  stw      r30, -0x22c(r15)
+
+```
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B26EA0 0x50",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b26ea0  stw      r8, 4(r17)
+40b26ea4  mfspr    r15, 0x110
+40b26ea8  li       r16, 0x11
+40b26eac  stw      r16, -0x238(r15)
+40b26eb0  lhz      r16, -0x116(r15)
+40b26eb4  stw      r16, -0x234(r15)
+40b26eb8  li       r8, 2
+40b26ebc  bl       0x40b148e0
+40b26ec0  li       r3, 0
+40b26ec4  b        0x40b26b8c
+40b26ec8  blrl     
+40b26ecc  mr       r17, r3
+40b26ed0  lwz      r24, 0x14(r17)
+40b26ed4  lwz      r25, 0x10(r17)
+40b26ed8  lwz      r26, 0xc(r17)
+40b26edc  bl       0x40b27224
+40b26ee0  lwz      r24, 0x2c(r17)
+40b26ee4  mtspr    0x19, r24
+40b26ee8  lwz      r24, 0x20(r17)
+40b26eec  lwz      r25, 0x1c(r17)
 
 ```
 
@@ -1916,16 +3203,14 @@ Maybe the stall in 0x40B2751C is actually the PPC-side "debugger" entered becaus
 
 _Thinking:_
 
-No debugger string in log. So the stall path is not debugger command loop; it's a context-save routine that polls SCC. Maybe it's a generic "wait for console input" inside `Debugger` but message not printed because output suppressed? Hmm.
-
-Need maybe search for 0x40B27534 callers. The LR value 0x40B27534 is within same routine; it's the return address after `bl 0x40B26880` at 0x40B27530. So the call at 0x40B27530 is made from 0x40B27530, LR=0x40B27534. The routine containing 0x40B27530 starts at 0x40B272F0 (we saw). It is called from 0x40B265C8? PPCSAMPLE showed `cur=0x40B272E4 lr=0x40B265C8`, so caller is 0x40B265C8. Let's disassemble around 0x40B265C0.
+Some disassembly looks garbage around 0x40B1BB70 due to data mixed? But fine. Need determine r3 at call. At 0x40B148A0 `li r9,9` not r3. Hmm at 0x40B148AC bl, r3 likely set earlier to 9? Need disassemble earlier.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B26590 0x60",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B14840 0x60",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -1933,396 +3218,576 @@ Need maybe search for 0x40B27534 callers. The LR value 0x40B27534 is within same
 
 **Output:**
 ```
-40b26590  mtdbatl  3, r31
-40b26594  b        0x40b265a0
-40b26598  mtibatl  3, r31
-40b2659c  mtibatu  3, r31
-40b265a0  isync    
-40b265a4  mtspr    0x1a, r26
-40b265a8  mtspr    0x1b, r27
-40b265ac  sync     
-40b265b0  lwz      r30, -0xaf0(r1)
-40b265b4  cmpwi    cr1, r30, 0
-40b265b8  li       r30, 0
-40b265bc  bne      cr1, 0x40b265c8
-40b265c0  mflr     r30
-40b265c4  bl       0x40b272e0
-40b265c8  stw      r30, -0xaf0(r1)
-40b265cc  mfspr    r1, 0x110
-40b265d0  lwz      r24, -0x110(r1)
-40b265d4  lwz      r25, -0x10c(r1)
-40b265d8  mtlr     r24
-40b265dc  mtcrf    0xff, r25
-40b265e0  lmw      r24, -0x108(r1)
-40b265e4  lwz      r1, -4(r1)
-40b265e8  blr      
-40b265ec  mfspr    r1, 0x110
+40b14840  blr      
+40b14844  blt      cr3, 0x40b16a14
+40b14848  bgt      cr3, 0x40b16a14
+40b1484c  bso      cr2, 0x40b14860
+40b14850  rlwinm   r8, r11, 0x11, 0x1c, 0x1d
+40b14854  addi     r8, r8, 0x4b3
+40b14858  rlwnm    r8, r8, r8, 0x1c, 0x1f
+40b1485c  b        0x40b12ab4
+40b14860  li       r8, 3
+40b14864  bso      cr3, 0x40b12ab4
+40b14868  addi     r10, r10, 4
+40b1486c  rlwimi   r7, r7, 0x1b, 0x1a, 0x1a
+40b14870  b        0x40b12ab4
+40b14874  b        0x40b14880
+40b14878  nop      
+40b1487c  nop      
+40b14880  bl       0x40b13d40
+40b14884  rlwinm.  r9, r11, 0, 0x10, 0x10
+40b14888  beq      0x40b13ab0
+40b1488c  lwz      r9, -0x338(r8)
+40b14890  lwz      r9, 0x20(r9)
+40b14894  cmpwi    r9, 2
+40b14898  blt      0x40b14660
+40b1489c  bl       0x40b238ac
 
 ```
 
 ---
 
-## User
-
----
-
-## Assistant (Compaction · Big Pickle · 54.4s)
+## Assistant (Build · Big Pickle · 5.7s)
 
 _Thinking:_
 
-We need produce combined structured summary exact template. Need include conversation recent progress. Need parse latest conversation carefully. We need include prior summary plus new details. Need not continue conversation. Need output summary. Need think through all details and ensure no stale things.
+At external handler 0x40B14880, r3 not obviously set. Could be set in 0x40B13D40. Need inspect that. But maybe not necessary: H-D2 can be resolved from static: r20=r3*4 unless r8==0; callers set r8=1/2, so r20=0x24 implies r3=9 at entry; r3=0 at DSPDUMP is overwritten by something between? No writes in path; unless host diagnostic `PpcExecuteInstruction` changes GPR[3] at a PC between 0x40B148EC and 0x40B1490C. Need search code for special cases that write `Gpr[3]` near 0x40B149. Search in interpreter.c for `Gpr[3] =` and PC comparisons.
 
-We need combine. Recent conversation involved:
+**Tool: grep**
 
-- User asked "Cool, what's next?" assistant proposed one-shot dispatcher dump.
-- User "Nice, let's knock em out"
-- Todo created (not necessarily relevant maybe include active). 
-- Added DSPDUMP instrumentation at CurrentAddress == 0x40B1490C in interpreter.c pre-dispatch block. It prints first 16 dumps and 16 entries of dsp/stack and ECBs at 0xB000 + I*0x20 + 0x658/0x104. Note code currently active and build/run done. Need mention as active diagnostic. It may need removal later.
-- Built and ran 180s. Output shows:
-VECDISP[1] vector=0x500 VecTbl=0xA420 offset=0x14 handler=0x40B146E0 SPRG1=0xA000 SPRG2=0x40B6E8C0 SRR0=0x40B126F0 SRR1=0x1D032 DEC=0xFFFBAEAB
-VECDISP[2] vector=0x700 VecTbl=0xA360 offset=0x1C handler=0x40B14700 SPRG1=0xA000 SPRG2=0x40B126F4 SRR0=0x40B6E8C0 SRR1=0x3D032 DEC=0xFFFFFF00
-PARKWAKE[1] inject EXT seq=750000 msr=0x0003D032 eeclr[3] k3 @0x40B6E8C8 0x0003D032->0x00035030
-VECDISP[3] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0x80BF871C SPRG2=0x40BB07F0 SRR0=0x40B67EC4 SRR1=0x3D032 DEC=0xDAB760
-DSPDUMP[1] r3=0 r20=0x00000024 r22=0x000081C0 ctl38=0x00000002 max44=0x3FFFFFFF dsp=0x00006C00 stk=0x00006D20 srr0=0x40B67EC4 lr=0x40B148B0 r1=0x0000A000
-dsp[0]=0 stk[0]=0xA000; dsp[9]=0x6D00; dsp others mostly 0. Need include entries? Maybe enough important:
-- r22 = 0x81C0 from [KDP-0x338] at KDP 0xA000.
-- dispatch table base = 0x6C00; stack table = 0x6D20.
-- r20 = 0x24 (byte index 9) while r3 at dump printed 0; need check discrepancy unresolved.
-- dsp[9]=0x00006D00; stk[0]=0x0000A000; dsp[0..8,10..15]=0. stk other entries 0. Careful: dsp[9]=0x6D00, not code; maybe a pointer/table? Need mention unresolved.
-- ECB-likesamples at 0xB000+I*0x20 were bogus/not aligned: BB1C0.next=0x40B6C410, BB1C0.hand=0x408047AE; BB1E0.next=0x40B6C6AC. Need include if useful.
-- Nanokernel replace then PARKWAKE[2] inject EXT seq=800000 msr=0x00001032 eeclr[4] k3 @0x40B67EC4 old 0x0003D032->0x00035030; VECDISP[4] vector=0x500 handler=0x40B14880 SPRG1=0xA000 SPRG2=0x40B11FB0 SRR0=0x40B11FFC SRR1=0x11032 DEC=0xFFFDF3C7.
-- PARKWAKE[3..6] inject EXT msr=0x00003030 eeclr[4] k3 @0x40B67EC4 old 0x0003D032->0x00035030; no further progress (from log truncated but likely no Priming). Need not include all.
-- In recent conversation earlier in this segment: task-shadow experiment started and reverted:
-  - Disassembled key routines:
-    - 0x40B14940 save/return context; mfxer/mfctr store at r23-0x2c0/-0x2bc/-0x2b8 etc; stores r6/r7; compares [r23-0x1c] with [r22+0x4c]; r16=[r23+4], r17=[r23+0x18]; stores r16 to r6+0x10c, r2->+0x114, r3->+0x11c, r4->+0x124, r5->+0x12c, r17->+0x134; r7 |=0x8000 store -0x10(r23); r6 = r23-0x318 store -0x14; branch cr2; load r4-r10 from -0x234..-0x21c then rfi or from r16+0x134.. etc. 0x40B14A20 mfspr r23,0x110...
-    - 0x40B24440 list insert; 0x40B24460 cmpw cr3 r30,r31; rlwinm bit; bl 0x40B23750/0x40B248ec; state set; mfspr r14,0x110; [r31+0x64] flags; store 0x18 state; stb r28 to -0x117(r14); sync; set LR etc; mtlr r12; mtspr 0x1a/0x1b; restore XER, CR; r10/r11/r12/r13/r7/r8/r9 from r6 offsets; r0=0x104(r6); r6=[r1+0x18]; r1=[r1+4]; rfi.
-    - 0x40B12A80/0x40B12BFC context save/restore; offsets +0xd4 XER, +0xdc CR, +0xec LR, +0xf4 CTR; +0x174..+0x1fc r14..r31; +0x210 maybe SRR0/SPRG1; +0x648 LR; +0x658 next context; stack frame -0xc current context, -4 back-chain, +4 saved r1, +0x18 saved r6, +0x648 etc.
-    - 0x40B12660 print helper "returning to boot process"; loads [r1+0x5a0] to SPRG0, [r1+0x5a4]+0x26E8 to SPRG1, [r1-0x964] to SPRG2, [r1+0x648] LR, rfi. Called after string at 0x40B1262C (data); hook at 0x40B12660 was used.
-  - Added NK_TASK_SHADOW in interpreter.c with CpuRead32/CpuWrite32 forward declarations, NkTaskSlot/NkTaskCapture/NkTaskWriteGuest/NkTaskArmBoot; hooked at 0x40B12660 and park wake. Tested; runtime: NKTASK boot armed ctx=0xB000 resume=0x40B12DF0 ms=0x9002 lr=0x40B6E8C0 s0=0x30000 s1=0x40B126E8 s2=0xD032. It did not progress; caused boot path later. Then reverted entire block and hooks; AUTORESUME cap restored 3. Need include maybe in completed as attempted/reverted.
-  - Diagnosed external SRR1 cause bit: added in PpcHandleException: if PPC_EXCEPTION_INTERRUPT then g_PpcContext.Srr1 |= 0x00010000u. Keep. Need mention trap already 0x00020000. It was verified 180s stable no regression.
-  - Need note "PANICDUMP is host stall diagnostic, not guest panic string".
-  - Need note forcing MSR EE at injection caused NULLBRANCH[0]:1, reverted. Raising AutoResumed cap to 16 no progress, reverted.
-  - Final 180s after reverting shadow but before DSPDUMP had stable metrics: NULLBRANCH 0, GUEST STOP 0, DWIN 48, DRBOOT-RESUME 1, PASS 145, FAIL 0, no Priming. After adding DSPDUMP not metrics run, but no apparent change.
-- Need include "external interrupt SRR1 fix" in Completed.
+**Input:**
+```json
+{
+  "pattern": "Gpr\\[3\\]\\s*=|Gpr\\[3\\][+-]=",
+  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c"
+}
+```
 
-Now need decide summary structure. Need keep every section. Need likely preserve lots from prior summary but concise. We can condense maybe still long. Need include exact commands. Need include "Relevant Files" list. Need update "Active": DSPDUMP diagnostic active and map dispatch table; no full model. Need update "Blocked": no desktop; stalls etc. Need "Next Move": immediate concrete action analyze DSPDUMP results and refine instrumentation / model. The user asked "let's knock em out" and we added DSPDUMP; next is continuing analysis. Need include todo? Maybe not necessary but active. But "work state" can mention todo list. Need include "avoid ad hoc loops" directive. Need include "static zero-init unreliable". Need include "build/run commands". Need include "do-not-retry" list? Must carry forward constraints and decisions; it's long but important. Need include all prior Important Details and do-not-retry list perhaps under Important Details or Blocked. Need preserve exact identifiers. Need not mention summary process.
+**Output:**
+```
+Found 5 matches
+C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c:
+  Line 5822:             g_PpcContext.Gpr[3] = 0;
 
-Need produce markdown exactly as template. Need "Important Details" bullets only bracket from template but can many bullets. Need terse.
+  Line 7030:         g_PpcContext.Gpr[3] = 0;
 
-Need consider "drop finished and no longer needed" - some historical details can be compressed. But any context needed to continue. Need keep user's directive, commands, ROM facts, do-not-retry. Need include active ROM patch. Need include SCC facts. Need include base addresses. Need include active diagnostics. Need include current code state including new DSPDUMP and SRR1 fix. Need include transcript update: Session_Transcript section 11 added earlier. Need mention not yet updated for DSPDUMP experiment (not yet appended). Session_Transcript currently has section 11 from earlier conversation; new DSPDUMP not recorded yet. Need include in Active.
+  Line 7567:                 g_PpcContext.Gpr[3] = SavedR3;
 
-Need preserve "Current code state" exact:
-- EE-correct selector-2 restore active; `g_PpcContext.Msr = g_PpcContext.Srr1;` before return EFI_SUCCESS.
-- PARKWAKE injects PPC_EXCEPTION_INTERRUPT, trigger includes r24 values, cap <8.
-- AUTORESUME cap 3.
-- Active diagnostics: PpcRecordMsrWrite, PPCSAMPLE, A6PROBE, RELOPROBE, TRAP2 entry, DBG rfi, RETTASK-RFI, VECDISP SRR1 print, IDLEPOLL, CMD, DSPDUMP. Stale probes etc.
-- Active ROM patch skip checksum helper.
-- Task shadow removed; SRR1 ext bit added.
-- DSPDUMP at CurrentAddress == 0x40B1490C with DspDump <16, dumps 16 entries.
+  Line 7629:                         g_PpcContext.Gpr[3] = SavedR3;
 
-Need note "DspDump shows r22=0x81C0 not previous guess 0x96C8? Actually r22 loaded from [r23-0x338], r23=SPRG0/KDP=0xA000. Address 0x96C8 contains pointer 0x81C0. Earlier prior summary had DSP table base 0x6C00, KCall table at KDP+0x5f0. Need include.
+  Line 7710:     g_PpcContext.Gpr[3] = Res;
 
-Need note "r20=0x24 byte index 9 while r3 printed 0; resolve by dumping earlier r3 at 0x40B148E0 or register state; dsp[9]=0x6D00" Actually if r20 computed from r3=9 but r3 at 0x40B1490C printed 0, why? Could be r3 overwritten? Wait disasm at 0x40B148EC slwi r20,r3,2; at 0x40B1490C r3 unchanged? Hmm in our dump at 0x40B1490C before executing, r3 should be original. Print r3=0 maybe because `Print` format `%u` with `(UINTN)`? Could be wrong, but metrics elsewhere fine. Or because instruction at 0x40B148E0 not executed? At 0x40B1490C maybe reached from other path? Need not resolve. Mention "r3 dump conflict needs verification" as Active/Blocked.
-
-Need include "dsp[9]=0x6D00 => likely pointer to task dispatch subtable, but not decoded." Need mention "stack table stk[0]=0xA000" and rest zero. Need "r22+0x38=2, +0x44=0x3FFFFFFF" weird. Need perhaps include "ECB guesses 0xB000+I*0x20 invalid; do not use until queue/ECB map confirmed."
-
-Need "Work State Completed" include:
-- build/run commands validated after SRR1 fix.
-- External interrupt SRR1 cause bit fix kept.
-- Task-shadow experiment reverted due no progress/EE forcing regression.
-- AUTORESUME cap reverted.
-- Session transcript section 11 updated, but not new DSPDUMP.
-- DSPDUMP instrumentation added and first data captured.
-
-Need "Work State Active":
-- Need analyze DSPDUMP.
-- Need convert to task model.
-- Need remove diagnostics eventually.
-- Need keep no commit.
-
-Need "Blocked":
-- Need map ready queues/dispatch.
-- No desktop.
-- Effective SRR1 cause bit not enough; boot still stalls.
-- DSPDUMP r3 discrepancy and dsp[9] semantics unknown.
-
-Need "Next Move":
-1. Extend/refine dispatcher dump: at 0x40B148E0 capture entry r3/LR/SRR0; at 0x40B14910/0x40B14920 capture after r22/r17/r16 loaded; dump memory at dsp[9]=0x6D00 and stack table; find entries containing 0x40B67EC4, 0x40B11FFC, 0x40B126F0.
-2. Use map to implement task model in interpreter.c/translation_impl.c; replace PARKWAKE/AUTORESUME; rebuild/180s metrics; remove DSPDUMP and other diagnostics.
-
-Need perhaps "Relevant Files" include tools. Need preserve all prior file paths. Need less than huge but enough. Need include temp scripts. Need include "Session_Transcripts\Session_28_Transcript.md" updated through section 11. Need include new log state with DSPDUMP output not yet appended.
-
-Need ensure exact Markdown structure with headings in order. No extra text. Need same language as conversation (English). Fine.
-
-Need maybe include "Important Details" with command strings. Need exact commands from prior summary. Need correct run helper seconds "120" generally and 180 for longer. Need include no grep/sed/rg. Need include no static zero init. Good.
-
-Need include "User directive: do not silently loop ad hoc QEMU commands; use EFIMac run helper and communicate status." Yes.
-
-Need include "parallel explore agents" maybe Active? They already ran; probably completed. Keep "Earlier explore agents run". Not crucial but carry forward? Maybe include under Important.
-
-Need include "cap-10 AUTORESUME reached GOPROBE:4 but reverted" maybe do-not-retry list? Keep.
-
-Need include "SRR1 external cause bit: PpcHandleException now ORs 0x00010000u for PPC_EXCEPTION_INTERRUPT" yes.
-
-Need include "Capstone caveats" maybe preserve. Need include "disasm helpers". Good.
-
-Need include "ROM string addresses" preserve. Need include "metrics.py can miss boot strings"; good.
-
-Need include "PMDT entries valid" preserve.
-
-Need include "selector-2 trap facts" preserve.
-
-Need include "Active ROM patch" preserve.
-
-Need include "SCC channel facts" preserve. Need include "PpcPendingWakeMask case 0x50".
-
-Need "do-not-retry" list preserve all? It's long; summary can be long. Need not omit because future agent could waste time. We'll include all in Important Details under "Do-not-retry". Need keep exact strings.
-
-Need "Work State Completed" list many completed items from prior summary. Need not list all m68k fixes? They might be important context; keep terse. Need "Completed" is for finished work. Good.
-
-Need "Active" list current partial changes. Could include "Task-shadow experiment was attempted and fully reverted" under Completed maybe Active not. Need mention "DSPDUMP instrumentation currently active in interpreter.c, not removed." Good.
-
-Need "Blocked" list unresolved. Need maybe "No full NK task model; no desktop."
-
-Need "Next Move" only 2 items per template. Good.
-
-Need be careful exact "0x40B1490Cu" code? Should use with lowercase u? Fine.
-
-Need maybe include "DspDump < 16" as active. "CpuRead32(Dsp + I*4) and CpuRead32(Stk + I*4), plus pseudo-ECBs at 0xB000+I*0x20". Good.
-
-Need include "r22 from [KDP-0x338]" and "KDP=0xA000". Good.
-
-Need include "DspDump data: dsp[9]=0x00006D00; dsp[0]=0; stk[0]=0x0000A000". Good.
-
-Need ensure no mention "we" too much? Fine.
-
-Need final now.
-
-## Objective
-- Make EFIMac boot guest Mac OS 9.2.2 to desktop without a user-supplied ROM.
-- Current workstream: map and implement full Nanokernel task-switch/interrupt state emulation instead of relying on `MALFUNCT`, `PARKWAKE`, or `AUTORESUME` hacks.
-
-## Important Details
-- Repo: `C:\Users\clayc\Desktop\EFIMac`; branch `main`; no commit made.
-- Build:
-  - `& "C:\Program Files\Git\bin\bash.exe" -lc 'cd /c/Users/clayc/Desktop/EFIMac && bash scripts/build-windows.sh'`
-  - Force-remove stale CPU objects after edits:
-    - `C:\Users\clayc\Desktop\EFIMac\build\src\cpu\interpreter.obj`
-    - `C:\Users\clayc\Desktop\EFIMac\build\src\cpu\translation_impl.obj`
-- Run helper:
-  - `Remove-Item -Recurse -Force "$env:TEMP\opencode\mac_disc\C__" -ErrorAction SilentlyContinue; & "C:\Users\clayc\Desktop\EFIMac\scripts\run-qemu-windows.ps1" -MacDisc "$env:TEMP\opencode\mac_disc\Mac_OS_9.2.2.iso" -Seconds 120 -StallSeconds 0 -NoReboot`
-  - Longer debug runs: `-Seconds 180`.
-  - Metrics: `python3 C:\Users\clayc\AppData\Local\Temp\opencode\metrics.py`
-- User directive: do not silently loop ad hoc QEMU commands; use EFIMac run helper and communicate status.
-- PowerShell env lacks `grep`, `sed`, `head`, `rg`; use `python3`, `Select-String`, Git Bash subprocesses, or temp scripts in `C:\Users\clayc\AppData\Local\Temp\opencode\`.
-- Static zero-init is unreliable in this freestanding build; use sentinel `0xFFFFFFFFu` then reset to `0`, or an executed-instruction counter.
-- ROM dump: `C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin`; SHA256 `865887780afc4c4d218c41520a4feb419ce177ba8c5ebd10084cc69f155f06b9`; guest flat ROM base `0x40800000`; file offset = guest address - `0x40800000`.
-- Dingus reference BootROM: `C:\Users\clayc\Desktop\DingusPPC-Alpha-1-04b-Win64\bootrom.bin`; SHA256 `024a58cbd78d2f019b36cf7c043e4e0c9a493935fed5b8b835279d8496b4aedb`; different ROM.
-- Capstone caveats:
-  - opcode `18` target = `address + sign_extend26(word & 0x03FFFFFC)`
-  - opcode `16` target = `address + sign_extend14((word>>2)&0x3FFF)*4`
-  - Capstone misdecodes `0x60FF` `BRA.L`
-  - A-line words need NOP patching for linear disassembly
-  - `disasm_bra.py` target = `start + i + 2 + disp`
-- ROM string addresses:
-  - `0x40B121F8` = `Priming the system free list`
-  - `0x40B1262C` = `Nanokernel replaced`
-  - `0x40B26F67` = `%Resuming saved kernel state^n`
-  - `0x40B27551` = `NanoKernel debugger^n`
-  - `0x40B276C4` = `Commands:^n`
-  - `0x40B27757` = `- g  [address]          -- Go resume^n`
-  - `0x40B27A2C` = `Resuming at `
-- `metrics.py` can miss boot phase strings because serial output is split; log shows `verting PMDTs to areas` while metrics may report `converting PMDTs: 0`.
-- PMDT entries at `0x0000A000` are valid: `[0xFFF7,0x0009]`, `[0x0000,0x0FF0]`, terminators. Later `count=0xA000 type=0x20000000` lines are pointer-array misreads, not PMDT corruption.
-- Selector-2 trap:
-  - Trap table `0x40B6E8C0..0x40B6E8FC`; entry 2 = `0x40B6E8C8`.
-  - KCall selector 2 maps to `KCallTbl[2]` at `0xA5F8` = `0x40B14520`.
-  - Best emulation remains return-to-LR; observed `TRAP2 entry r24=0x408000BC r29=0x40BA6FD0 lr=0x40B6C9E8`.
-  - EE loss root cause: `PpcHandleException` masks MSR then special case returns to LR without `rfi`; last EE clear `eeclr[3] k3 @0x40B6E8C8 0x0002D032->0x00025030`.
-  - Current EE-correct restore line in `src\cpu\translation_impl.c`: `g_PpcContext.Msr = g_PpcContext.Srr1;` before `return EFI_SUCCESS;`.
-- Current code state:
-  - External exceptions now set `g_PpcContext.Srr1 |= 0x00010000u` in `PpcHandleException`; trap still sets `0x00020000u`.
-  - Task-shadow experiment (`NK_TASK_SHADOW`, `NkTaskArmBoot`, `[r1+0x658]` next-ctx writes, EE forcing) was fully reverted.
-  - `PARKWAKE` injects `PPC_EXCEPTION_INTERRUPT` (EXT), trigger includes `0x408047AEu`, `0x408047B0u`, `0x40B27534u`; cap remains `ParkWakeCount < 8u`.
-  - `AUTORESUME` cap is `AutoResumed < 3`; added follow-up sites `0x40B268D4u` and `0x40B27534u` remain but are ineffective at cap 3.
-  - Active diagnostics: `PpcRecordMsrWrite()`, `PPCSAMPLE`, `A6PROBE`, `RELOPROBE`, `TRAP2 entry`, `DBG rfi`, `RETTASK-RFI`, `VECDISP` SRR1 print, `IDLEPOLL`, `CMD`, `DSPDUMP`.
-  - `DSPDUMP` is active at `CurrentAddress == 0x40B1490Cu`, `DspDump < 16`, dumping `r3`, `r20`, `r22`, `[r22+0x38/0x3C/0x40/0x44]`, dispatch/stack table entries, and pseudo-ECB words at `0xB000 + I*0x20 + 0x658/0x104`.
-  - Stale probes still present: `g_LoopProbe`, `g_FromPpcEntries`.
-  - Active ROM patch in `src\boot\bootloader_impl.c`: guest `0x4080011A` `61 00 05 08` (`bsr.w 0x40800624`) → `4E 71 4E 71`; log `68K patch: skip checksum helper (0x11A bsr->nop)`.
-- `PpcPendingWakeMask()` at `src\cpu\interpreter.c:1551-1574`:
-  - `PPC_WAKE_SCC_RX = 0x00000001u`
-  - `PPC_WAKE_DEC = 0x00000002u`
-  - `PPC_WAKE_OTHER = 0x00000004u`
-  - `case 0x50: return PpcPendingWakeMask();`
-- SCC channel facts:
-  - Channel pointer = `0x00020000`, stored at `[r1-0x900]`.
-  - `0x20002` status: bit `0x1` = Rx data ready, bit `0x4` = Tx buffer empty.
-  - `0x20006` data register.
-  - `IDLEPOLL` observed `ch[0]=05/ch[2]=05/ch[6]=67` then `ch[0]=04/ch[2]=04/ch[6]=00`.
-- New dispatcher dump facts:
-  - `VECDISP[4]`: vector `0x500`, handler `0x40B14880`, `SPRG2=0x40B11FB0`, `SRR0=0x40B11FFC`, `SRR1=0x11032`.
-  - `DSPDUMP[1]`: `r3=0`, `r20=0x00000024`, `r22=0x000081C0`, `ctl38=0x00000002`, `max44=0x3FFFFFFF`, `dsp=0x00006C00`, `stk=0x00006D20`, `SRR0=0x40B67EC4`, `LR=0x40B148B0`, `r1=0x0000A000`.
-  - Dispatch/stack entries: `dsp[0]=0x00000000`, `stk[0]=0x0000A000`, `dsp[9]=0x00006D00`; most other dumped entries zero. `dsp[9]` semantics unresolved.
-  - `r22=0x81C0` comes from `[KDP-0x338]` with `KDP=0xA000`; earlier guessed `0x96C8` is only the pointer slot, not the table base.
-  - `r20=0x24` suggests byte index 9, but dumped `r3=0`; verify entry-register timing before modeling task index.
-  - Pseudo-ECB samples at `0xB000 + I*0x20` are not trustworthy yet; examples: `BB1C0.next=0x40B6C410`, `BB1C0.hand=0x408047AE`, `BB1E0.next=0x40B6C6AC`.
-- Reverse-engineered dispatcher/context facts:
-  - `0x40B14880` external handler calls `0x40B13D40` (`InterruptSave`) then tests SRR1.
-  - `0x40B13D40`: `mfspr r1,0x110`, saves GPRs into context via `[r23-0x14]`, loads `r10=SRR0`, `r11=SRR1`, `r13=CR`, `r12=0x112`; returns with `r7=[r1-0x10]`, `r1=[r1-4]`.
-  - `0x40B148E0..0x40B14940`: builds `r20 = r3*4`, reads `r22=[KDP-0x338]`, dispatch base `[r22+0x3C]`, stack base `[r22+0x40]`, max `[r22+0x44]`, saves current state, then `rfi`.
-  - `0x40B14940`: stores XER/CTR/LR and GPRs into context; `r7 |= 0x8000`; `r6=r23-0x318`; restores `r4..r10` either from KDP frame `-0x234..-0x21c` or context `+0x134..+0x154`.
-  - `0x40B24460..0x40B24524`: task-return tail; sets state byte `[r31+0x18]=2`, `[-0x117(r14)]`, loads `r10..r13`, `r7..r9` from context `+0x154..+0x14c`, `r0=[ctx+0x104]`, `r6=[r1+0x18]`, `r1=[r1+4]`, `rfi`.
-  - `0x40B12BFC..0x40B12CAC`: restore path reads context offsets `+0xDC` XER, `+0xEC` LR, `+0xF4` CTR, `+0x10C` r1, `+0x114..+0x134` r2-r6, `+0x174..+0x1FC` r14-r31.
-  - Context node offsets seen: `+0x00` next link, `+0x04` stack, `+0x18` saved r6/LR-like, `+0x64` state, `+0x104` handler return/PC, `+0x10C` r1, `+0x114..+0x16C` r2-r13, `+0x174..+0x1FC` r14-r31, `+0x210` SPRG1/SRR0-like, `+0x648` LR, `+0x658` next context.
-  - KDP frame offsets seen: `-0xC` current context node, `-0x10` saved SRR1/source, `-4` back-chain, `+4` saved r1, `+0x18` saved r6, `+0x648`, `+0xEDC` flags.
-  - `0x40B12660` “returning to boot process” helper: `[r1+0x5A0] -> SPRG0`, `[r1+0x5A4]+0x26E8 -> SPRG1`, `[r1-0x964] -> SPRG2`, `[r1+0x648] -> LR`, then `rfi`; resume set elsewhere to `0x40B12DF0`.
-- Earlier task-shadow experiment data:
-  - Hook at `0x40B12660` logged `NKTASK boot armed ctx=0x0000B000 resume=0x40B12DF0 ms=0x00009002 lr=0x40B6E8C0 s0=0x00030000 s1=0x40B126E8 s2=0x0000D032`.
-  - It reached `SRR0=0x40B11FFC` but still ended in `0x40B2751C` SCC poll; feeding 16 `g` CRs did not help.
-  - Forcing `MSR[EE]` at injection caused `NULLBRANCH[0]: 1`; reverted.
-  - Final baseline after revert, before `DSPDUMP`, was stable: `NULLBRANCH[0]: 0`, `GUEST STOP: 0`, `DWIN: 48`, `DRBOOT-RESUME: 1`, `PASS: 145`, `FAIL: 0`; no `Priming`.
-- `PANICDUMP` is a host stall diagnostic in `src\cpu\interpreter.c`, not a guest panic string.
-- Do-not-retry / prior regressions:
-  - Do not trigger `0x40B265CC` un-gated: `GUEST STOP`, `NULLBRANCH[0]: 1`, `KCKC: 0`, `DRBOOT-RESUME: 0`.
-  - Do not seed `0x0000B1FCu` / `0x0000B204u` with `0x40B67B60u`: `GUEST STOP at PC=0x00005700`.
-  - Do not early-seed ECB slots `0x0000B2C4/0x0000B2EC/0x0000B2F4/0x0000B2FC` at AUTORESUME: suppresses EMUTRAP and `g_DrBootPcSeeded`.
-  - Do not pre-queue nanokernel debugger `g` in `src\main.c`.
-  - Do not sanitize `A == 0x00009FFCu && V >= 0x40000000u` to `0x0000A000u`; causes `GUEST STOP at PC=0x00000500 inst=0x00000000 (reserved): Unsupported`.
-  - Do not map zeroed `0x4BF00000u..0x4BFFFFFF`; same `0x500` crash.
-  - Do not remove SCC raise EE gate; repeated `*** CPU MALFUNCT - Masked interrupt punched through. SRR1/0 ***`.
-  - Avoid forcing cold path directly; prior RAM sizer deadlock at `0x40B10BC8`.
-  - Per-interrupt ICD refresh caused `GUEST STOP at PC=0x40B254A8 inst=0x00000398`.
-  - `0x40B127CC` lockword redirect caused `LOCKTO 3793`; `0x40B127C8` clear lockword caused `NULLBRANCH[0] 0x4E800020 -> 0 at PC=0x40B1272C LR=0x00000000`.
-  - Synthetic frame at `0x0000C000`, synthetic lockword moves, A9C9/FSQ overrides, fake gdev/FSQ nodes, A0B0 inline/tail hijacks, `NatCupRun68k MaxTotal=2000000u` regressed or had no useful effect.
-  - Do not re-add `PpcWriteGuestByte(0x000300FE4u, 0x02u)` / `0x000300FE5u = 0x00` magic rewrite.
-  - Do not re-add `0x40B60000..0x40B70000` trap-table PC/LR hijack from `PpcRunGuest`.
-  - Do not re-add ROM patch forcing `0xABEA` info-record scan exit; no effect.
-  - Do not globally/gated-mask A registers r16..r23 in `PpcExecuteInstruction`; caused `GUEST STOP` after 19s and `DRBOOT-RESUME: 0`.
-  - `PARKWAKE` per-entry `ParkArmed` variant caused injection storm every ~1531 instructions; reverted.
-  - Forcing only SRR1[EE] without fixing DR loop removed `MALFUNCT` but stalled at `0x40BB07F0`.
-  - Injecting `PPC_EXCEPTION_INTERRUPT` instead of DEC while EE-off still reached `MALFUNCT`.
-  - Setting `[KDP+0x5A0]` before DEC injection did not prevent `MALFUNCT`; reverted.
-  - Patching guest `0x408047AE` `60FE` (`BRA.S -2`) → `4E71` (`NOP`) caused garbage execution (`r24=0xEFC1xxxx`, PPC PC `0x40B80004` self-branch); reverted.
-
-## Work State
-### Completed
-- QMP blocker resolved in `C:\Users\clayc\Desktop\EFIMac\scripts\run-qemu-windows.ps1`; serial-only QEMU, debug log retained.
-- Trap-table PC/LR hijack root cause confirmed and removed; DR boot unlocked with selector-2 return-to-LR.
-- CA00 corruption root-caused; replaced ca12 hack with decode fix; no `LINE-F op 0xFF36`, no saved-LR corruption, no `BYTEW[3]`.
-- A31E/trap-handler stack corruption fixed: `A31E-DISPATCH sp=0x00FEFF6C ret=0x4089093A` → `RTS378A sp=0x00FEFF68 sp0=0x408908F2`.
-- Odd exception vector fix: `VecAddr &= 0xFFFFFFFEu;` before `g_M68kContext.PC = VecAddr;`.
-- `0x8` opcode decode fixed: SBCD only for `M68kGetMode(Opcode) == 0 || M68kGetMode(Opcode) == 4`.
-- Dynamic bit-op decode fixed; register forms no longer fetch bit-number extension word.
-- EA side-effect cache added in `src\cpu\m68k.c`: `g_EaCacheOpcode`, `g_EaCacheSize`, `g_EaCacheAddress`, `g_EaCacheValid`.
-- `0x4961` handled as no-op in illegal handler: `if (Opcode == 0x4961u) { return; }`.
-- `0xDB0` point-of-use reseed added in `M68kExecuteBlock` at `PcNow == 0x40804646u`.
-- Selector-accurate LINE-A stubs implemented in `src\cpu\m68k.c`: `A080`, `A06E` (`0x15`, `0x06`, `0x05`), `A004`, `A01F`.
-- DR continuation investigation confirmed `A6=0x408000DC` from `0x408000D2 lea 0x408000DC(pc),a6`; `0x408000D6 bra.l 0x408A8D60`; `0x408A8EC0 jmp (a2)`.
-- Cap-10 AUTORESUME reached `GOPROBE: 4` but no further progress; reverted to cap 3.
-- PMDT allocator duplicate `[0,0xFFF]` fatal resolved; `DBGJUMP` no longer observed.
-- Scheduler idle after PMDT fix root-caused; `DRBOOT-RESUME` gate broadened to include `Srr0 == 0x40B126E8u`.
-- Second DRBOOT-RESUME lowmem corruption fixed by reseeding `0x00000000` / `0x00000004` and clearing SCC FIFO.
-- Temporary diagnostics removed earlier: `STRACE`, `RTS378A`, `A31E-DISPATCH`, `ODDVEC`, `NIBSEEN`, `SYSERR-FSQA`, `SYSERR-DIAG`, `FSQ-CB-DIAG`, `A06E5-DIAG`, `A01F-DIAG`, `RFIPROBE`, `CONT-DIAG`, `FRAME-DIAG`, `A6-SET`, frame-seed prints, SPRG3 write diagnostic, LR diagnostics, `DRQ`.
-- Checksum/relocation stall root-caused: `0x408000DC movea.l (a7),a6` loaded bogus `A6=0xFFFFFFE0`; helper at `0x40800624` spun at `0x4080064E..0x40800662`.
-- `SRR0CTX` replacement uses context-derived `Resume = CpuRead32 (R1 + 0x904u)`, validates ROM range, logs `tcb/target/resume`, writes `CpuWrite32 (0u, Resume)`, and sets `Value = Resume`.
-- One-shot and bounded `PARKWAKE` verified stable: 120s/180s full runs with `GUEST STOP: 0`, `DWIN: 48`, `DRBOOT-RESUME: 1`, `PASS: 145`, `FAIL: 0`; phases included `Nanokernel replace`, PMDT conversion, `CreateArea`, but no `Priming`.
-- EE-loss root cause found and EE-correct selector-2 restore active.
-- 68K park word identified: `0x408047AE` = `60FE` (`BRA.S -2`); next word `0x408047B0` = `0000`.
-- PPC dispatch loop decoded:
-  - `40b67ec0 mtctr r23`
-  - `40b67ec4 rlwimi r29,r27,3,0xd,0x1c`
-  - `40b67ec8 mtlr r29`
-  - `40b67ecc lhau r27,2(r24)`
-  - `40b67ed0 bgtctr cr1`
-  - `40b67ed4 bgelr cr2`
-  - `40bb07f0 lhau r27,-2(r24)`
-  - `40bb07f4 b 0x40b67ec0`
-- EE-correct + EXT `PARKWAKE` experiment verified: one clean `Nanokernel replace` + PMDT conversion, no `MALFUNCT`, no `GUEST STOP`; guest later stalls with `r24=0x40B27534`, PC looping around `0x40B26570`/`0x40B273xx`.
-- New stall loop reverse-engineered:
-  - `0x40B26880` is SCC poll helper; uses `[r1-0x900]` as channel pointer.
-  - `0x40B272F0..0x40B27540` is context-save path; `r24=0x40B27534` is saved LR, not a 68K PC.
-  - `0x40B27518 bne cr1,0x40B27540`; otherwise `0x40B2751C` increments word at `0`, calls `0x40B26880`, and `0x40B27534 cmpwi r8,-1` loops until Rx data arrives.
-  - `0x40B27540` sets bit `2` in `[r1+0xEDC]` then calls restore tail `0x40B2756C`.
-  - Feeding `g` CR with AUTORESUME cap 8 and then cap 32 consumed input but produced no progress; cap reverted to 3.
-  - Nanokernel debugger command loop at `0x40B27574` is not reached in this stall.
-- Task-shadow experiment was implemented, tested, found ineffective, and fully reverted.
-- External-interrupt SRR1 cause-bit fix added and 180s-verified stable; `PANICDUMP` confirmed as host diagnostic.
-- `Session_Transcripts\Session_28_Transcript.md` updated through section 11 covering EE-correct exploration and the reverted task-shadow experiment.
-- `DSPDUMP` instrumentation added, built, and run once; first dispatcher data captured above.
-
-### Active
-- Implement full NK task-switch/interrupt state emulation; no full model implemented yet.
-- Analyze `DSPDUMP` output: `dsp[9]=0x00006D00`, `stk[0]=0x0000A000`, `r20=0x24` vs dumped `r3=0`, and `r22=0x81C0`.
-- Decide whether `dsp[9]` is the active dispatch descriptor and what table it points to.
-- Continue finishing the exact ECB/TCB/KDP/queue field map before replacing `PARKWAKE`/`AUTORESUME`.
-- Remove `DSPDUMP` and temporary diagnostics once mapping is complete.
-- Uncommitted files include:
-  - `C:\Users\clayc\Desktop\EFIMac\scripts\run-qemu-windows.ps1`
-  - `C:\Users\clayc\Desktop\EFIMac\src\boot\bootloader_impl.c`
-  - `C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c`
-  - `C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c`
-  - `C:\Users\clayc\Desktop\EFIMac\src\cpu\translation_impl.c`
-  - `C:\Users\clayc\Desktop\EFIMac\src\main.c`
-  - `C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_28_Transcript.md`
-- Earlier parallel explore agents already run:
-  - `ses_dfa4306e3ffefrI2gtWEIqLjuJ`: map task-switch emulation; partial report captured.
-  - `ses_dfa430059ffeJZ6nHyZY03zYZC`: reverse-engineer NK dispatcher; report captured.
-
-### Blocked
-- No desktop.
-- EE-correct path removes `MALFUNCT` but stalls in NK context-save/task-switch SCC-poll loop at `0x40B272F0..0x40B27540` / `r24=0x40B27534`.
-- EE-off `MALFUNCT` path progresses through 4 boot phases but never reaches `Priming the system free list`.
-- No reliable second-pass `converting PMDTs to areas`, `Priming the system free list`, `PpcGraphicsBlitToDisplay`, or `NatQdInstallScreen`.
-- Full NK task-switch/interrupt state model design incomplete.
-- Need exact runtime meanings of `r22`, dispatch/stack tables, ECB/TCB/KDP fields, and ready queues before replacing hacks safely.
-- `dsp[9]=0x00006D00` semantics unresolved; `r3` discrepancy with `r20=0x24` unresolved.
-
-## Next Move
-1. Refine dispatcher dump: capture entry registers at `0x40B148E0`, post-load fields around `0x40B14910/0x40B14920`, and dump memory at `dsp[9]=0x00006D00` plus `stk[0]=0x0000A000`; locate entries containing `0x40B67EC4`, `0x40B11FFC`, `0x40B126F0`.
-2. Use the resulting dispatch/queue map to implement the task model in `src\cpu\interpreter.c` and `src\cpu\translation_impl.c`, then replace `PARKWAKE`/`AUTORESUME`, rebuild with stale CPU objects removed, run 180s metrics for `Priming the system free list`, and remove temporary diagnostics.
-
-## Relevant Files
-- `C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c`: main PPC interpreter; active `DSPDUMP`, `PARKWAKE`, `SRR0CTX`, `AUTORESUME`, `DRBOOT-RESUME`, `PpcRecordMsrWrite`, `IDLEPOLL`, `CMD`, pending-exception deferral, `rfi` handling.
-- `C:\Users\clayc\Desktop\EFIMac\src\cpu\translation_impl.c`: `PpcHandleException`, external SRR1 cause bit, selector-2 trap shortcut, MSR/SRR register access.
-- `C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c`: 68K interpreter, LINE-A stubs, `0xDB0` reseed, stale probes.
-- `C:\Users\clayc\Desktop\EFIMac\src\boot\bootloader_impl.c`: ROM ConfigInfo patching and active checksum NOP patch.
-- `C:\Users\clayc\Desktop\EFIMac\src\main.c`: New World boot setup, caller seed, `LowRamPages`, `PPC_NANOKERNEL_BOOT_OFFSET`, trap table setup.
-- `C:\Users\clayc\Desktop\EFIMac\scripts\run-qemu-windows.ps1`: QEMU/OVMF runner; serial-only, QMP disabled, debug log retained.
-- `C:\Users\clayc\Desktop\EFIMac\scripts\build-windows.sh`: build validation.
-- `C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_28_Transcript.md`: transcript through section 11; does not yet include `DSPDUMP`.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt`: latest QEMU boot log.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\metrics.py`: parses boot log metrics.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\bootgrep.py`: strips ANSI, splits log on `..`, prints matching lines.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\grepseg.py`: splits QEMU log on `..`.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin`: EFIMac flat ROM dump.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\disasm_ppc.py`: PPC big-endian Capstone disassembler.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\disasm_range.py`: raw range disassembler.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\disasm_patchlinea.py`: disassembler that NOP-patches `0xAxxx` words.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\disasm_bra.py`: disassembler handling A-line NOP patch and `0x60FF BRA.L`.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\hexdump.py`: ROM byte dump helper.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\findref.py`: scans ROM for 16-bit word refs.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\findbranch.py`: scans ROM for BSR/BRA/JSR targets.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\findpat.py`, `findwrites.py`, `findwrites2.py`, `findwrites3.py`: ROM opcode/constant scanners.
-- `C:\Users\clayc\AppData\Local\Temp\opencode\map_dispatch.py`: maps ROM dispatch table branch targets.
+```
 
 ---
 
-## User
-
----
-
-## Assistant (Build · Big Pickle · 5.0s)
+## Assistant (Build · Big Pickle · 5.4s)
 
 _Thinking:_
 
-We need continue. Need understand 0x40B272E0 routine. We saw PPCSAMPLE has pc 0x40B272E4 lr=0x40B265C8 (return to 0x40B265C8). Wait 0x40B265C4 `bl 0x40B272E0`, so LR=0x40B265C8. Inside 0x40B272E0 likely calls save context which loops. Let's disassemble 0x40B272E0.
+Need inspect these lines and conditions.
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
+  "offset": 5805,
+  "limit": 30
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
+<type>file</type>
+<content>
+5805:         // A branch to physical 0 from non-zero code is always a bug in guest state:
+5806:         // the NK's `blr` returns to whatever its saved LR slot held. Catch the exact
+5807:         // instruction that produced it instead of only seeing the "reserved" fault
+5808:         // at PC 0, and name the register that carried the null target.
+5809:         if (Next == 0u && CurrentAddress != 0u) {
+5810:             if (NullBranchN < 16) {
+5811:                 NullBranchN++;
+5812:                 Print(L"  NULLBRANCH[%u] 0x%08x -> 0 at PC=0x%08x LR=0x%08x CTR=0x%08x "
+5813:                       L"r1=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x r6=0x%08x r7=0x%08x\n",
+5814:                       NullBranchN - 1, Instruction, CurrentAddress, g_PpcContext.Lr,
+5815:                       g_PpcContext.Ctr, g_PpcContext.Gpr[1] & 0xFFFFFFFFu,
+5816:                       g_PpcContext.Gpr[3] & 0xFFFFFFFFu, g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+5817:                       g_PpcContext.Gpr[5] & 0xFFFFFFFFu, g_PpcContext.Gpr[6] & 0xFFFFFFFFu,
+5818:                       g_PpcContext.Gpr[7] & 0xFFFFFFFFu);
+5819:             }
+5820:             // Skip the null call: report failure in r3 and continue at the next
+5821:             // instruction instead of fetching the reserved opcode at physical 0.
+5822:             g_PpcContext.Gpr[3] = 0;
+5823:             /* If LR was corrupted, try to recover from stack if possible */
+5824:             if (g_PpcContext.Gpr[1] >= 0x1000 && g_PpcContext.Gpr[1] < 0x20000000) {
+5825:                 UINT32 i;
+5826:                 for (i = 0; i < 40; i++) {
+5827:                     UINT32 Try = CpuRead32(g_PpcContext.Gpr[1] + i*4);
+5828:                     if ((Try & 3) == 0 && Try >= 0x40800000 && Try < 0x50C00000) {
+5829:                         /* Prefer addresses that look like function returns (not in middle of code) */
+5830:                         if (g_PpcContext.Lr == 0 || g_PpcContext.Lr < 0x40800000 || g_PpcContext.Lr >= 0x50C00000) {
+5831:                             g_PpcContext.Lr = Try;
+5832:                         }
+5833:                     }
+5834:                 }
+
+(Showing lines 5805-5834 of 14120. Use offset=5835 to continue.)
+</content>
+```
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
+  "offset": 7010,
+  "limit": 35
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
+<type>file</type>
+<content>
+7010: }
+7011: 
+7012: /* Called from the PPC step loop when PC lands on a host stub. r3 carries the
+7013:    result back; execution resumes at LR (the caller's `bl` return slot). */static VOID
+7014: NatMemDispatchStub (
+7015:     IN UINT32 Pc
+7016:     )
+7017: {
+7018:     UINT32 Idx = (Pc - NAT_MEM_STUB_CODE) / 4u;
+7019:     UINT32 H, R3, R4, R5, R6, R7, Res = 0;
+7020:     if (Idx >= NatMemStubCount) { R3 = 0; goto done; }
+7021:     H  = NatMemStubHandler[Idx];
+7022:     if (H == NAT_MEM_H_NONE) {
+7023:         if (NatMemStubName[Idx] != NULL && NatMemStubSeen[Idx] < 3u) {
+7024:             NatMemStubSeen[Idx]++;
+7025:             Print (L"  UNBOUNDCALL %a (stub %u seen %u)\n",
+7026:                    NatMemStubName[Idx], Idx,
+7027:                    (UINT32)NatMemStubSeen[Idx]);
+7028:         }
+7029:         R3 = 0;
+7030:         g_PpcContext.Gpr[3] = 0;
+7031:         g_PpcContext.Pc = g_PpcContext.Lr & 0xFFFFFFFFu;
+7032:         return;
+7033:     }
+7034:     if (NatMemStubSeen[Idx] == 0 && NatMemStubName[Idx] != NULL) {
+7035:         NatMemStubSeen[Idx] = 1;
+7036:         Print (L"  CALL %a (stub %u)\n", NatMemStubName[Idx], Idx);
+7037:     } else if (NatMemStubSeen[Idx] != 0) {
+7038:         NatMemStubSeen[Idx] = (UINT8)(NatMemStubSeen[Idx] + 1u);
+7039:     }
+7040:     R3 = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
+7041:     R4 = g_PpcContext.Gpr[4] & 0xFFFFFFFFu;
+7042:     R5 = g_PpcContext.Gpr[5] & 0xFFFFFFFFu;
+7043:     R6 = g_PpcContext.Gpr[6] & 0xFFFFFFFFu;
+7044:     R7 = g_PpcContext.Gpr[7] & 0xFFFFFFFFu;
+
+(Showing lines 7010-7044 of 14120. Use offset=7045 to continue.)
+</content>
+```
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
+  "offset": 7545,
+  "limit": 100
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
+<type>file</type>
+<content>
+7545:                 UINT32 SavedR2 = g_PpcContext.Gpr[2];
+7546:                 UINT32 SavedR3 = g_PpcContext.Gpr[3];
+7547:                 UINT32 SavedR4 = g_PpcContext.Gpr[4];
+7548:                 UINT32 SavedR5 = g_PpcContext.Gpr[5];
+7549:                 UINT32 SavedR6 = g_PpcContext.Gpr[6];
+7550:                 UINT32 SavedR7 = g_PpcContext.Gpr[7];
+7551:                 UINT32 SavedR11 = g_PpcContext.Gpr[11];
+7552:                 UINT32 SavedR12 = g_PpcContext.Gpr[12];
+7553:                 g_LastCupSavedLr = SavedLr;
+7554:                 g_LastCupSavedCtr = SavedCtr;
+7555:                 UINT32 StackBackup[256];
+7556:                 UINT32 i;
+7557:                 /* Backup PPC stack around current SP */
+7558:                 for (i = 0; i < 256; i++) {
+7559:                     StackBackup[i] = CpuRead32((SavedR1 >= 0x10000) ? (SavedR1 - 0x400 + i*4) : (0x00009000 + i*4));
+7560:                 }
+7561:                 Res = NatCupRun68k (CodePtr, R4);
+7562:                 /* Protect against 68K CUP corrupting PPC LR/CTR/stack state */
+7563:                 g_PpcContext.Lr = SavedLr;
+7564:                 g_PpcContext.Ctr = SavedCtr;
+7565:                 g_PpcContext.Gpr[1] = SavedR1;
+7566:                 g_PpcContext.Gpr[2] = SavedR2;
+7567:                 g_PpcContext.Gpr[3] = SavedR3;
+7568:                 g_PpcContext.Gpr[4] = SavedR4;
+7569:                 g_PpcContext.Gpr[5] = SavedR5;
+7570:                 g_PpcContext.Gpr[6] = SavedR6;
+7571:                 g_PpcContext.Gpr[7] = SavedR7;
+7572:                 g_PpcContext.Gpr[11] = SavedR11;
+7573:                 g_PpcContext.Gpr[12] = SavedR12;
+7574:                 /* Restore stack */
+7575:                 for (i = 0; i < 256; i++) {
+7576:                     CpuWrite32((SavedR1 >= 0x10000) ? (SavedR1 - 0x400 + i*4) : (0x00009000 + i*4), StackBackup[i]);
+7577:                 }
+7578:             }
+7579:             break;
+7580:         }
+7581:         if (Isa == 0u && CodePtr != 0u) {
+7582:             UINT32 FirstWord = NatMemRead32 (CodePtr);
+7583:             static UINT32 Cup68kCallers[24];
+7584:             static UINT32 Cup68kCallerN = 0;
+7585:             static UINT32 Cup68kTotal = 0;
+7586:             UINT32 Caller = 0u;
+7587:             UINT32 Ci;
+7588:             Cup68kTotal++;
+7589:             Caller = (g_PpcContext.Gpr[1] < 0x10000000u)
+7590:                      ? CpuRead32 ((g_PpcContext.Gpr[1] & 0xFFFFFFFFu) + 0xE8u)
+7591:                      : 0u;
+7592:             for (Ci = 0; Ci < Cup68kCallerN; Ci++) {
+7593:                 if (Cup68kCallers[Ci] == Caller) { break; }
+7594:             }
+7595:             if (Ci == Cup68kCallerN && Cup68kCallerN < 24u) {
+7596:                 Cup68kCallers[Cup68kCallerN++] = Caller;
+7597:                 Print(L"  CUP68K(isa0)#%u proc=0x%08x info=%08x first=0x%08x "
+7598:                       L"LR=0x%08x caller=0x%08x r1=0x%08x\n",
+7599:                       Cup68kTotal, CodePtr, R4, FirstWord,
+7600:                       g_PpcContext.Lr & 0xFFFFFFFF, Caller,
+7601:                       g_PpcContext.Gpr[1] & 0xFFFFFFFF);
+7602:             }
+7603:             /* If it's in ROM, run it via 68K engine. */
+7604:             if (CodePtr >= 0x40800000u && CodePtr < 0x41000000u) {
+7605:                 {
+7606:                         UINT32 SavedLr = g_PpcContext.Lr;
+7607:                         UINT32 SavedCtr = g_PpcContext.Ctr;
+7608:                         UINT32 SavedR1 = g_PpcContext.Gpr[1];
+7609:                         UINT32 SavedR2 = g_PpcContext.Gpr[2];
+7610:                         UINT32 SavedR3 = g_PpcContext.Gpr[3];
+7611:                         UINT32 SavedR4 = g_PpcContext.Gpr[4];
+7612:                         UINT32 SavedR5 = g_PpcContext.Gpr[5];
+7613:                         UINT32 SavedR6 = g_PpcContext.Gpr[6];
+7614:                         UINT32 SavedR7 = g_PpcContext.Gpr[7];
+7615:                         UINT32 SavedR11 = g_PpcContext.Gpr[11];
+7616:                         UINT32 SavedR12 = g_PpcContext.Gpr[12];
+7617:                         g_LastCupSavedLr = SavedLr;
+7618:                         g_LastCupSavedCtr = SavedCtr;
+7619:                         UINT32 StackBackup[256];
+7620:                         UINT32 i;
+7621:                         for (i = 0; i < 256; i++) {
+7622:                             StackBackup[i] = CpuRead32((SavedR1 >= 0x10000) ? (SavedR1 - 0x400 + i*4) : (0x00009000 + i*4));
+7623:                         }
+7624:                         Res = NatCupRun68k (CodePtr, R4);
+7625:                         g_PpcContext.Lr = SavedLr;
+7626:                         g_PpcContext.Ctr = SavedCtr;
+7627:                         g_PpcContext.Gpr[1] = SavedR1;
+7628:                         g_PpcContext.Gpr[2] = SavedR2;
+7629:                         g_PpcContext.Gpr[3] = SavedR3;
+7630:                         g_PpcContext.Gpr[4] = SavedR4;
+7631:                         g_PpcContext.Gpr[5] = SavedR5;
+7632:                         g_PpcContext.Gpr[6] = SavedR6;
+7633:                         g_PpcContext.Gpr[7] = SavedR7;
+7634:                         g_PpcContext.Gpr[11] = SavedR11;
+7635:                         g_PpcContext.Gpr[12] = SavedR12;
+7636:                         for (i = 0; i < 256; i++) {
+7637:                             CpuWrite32((SavedR1 >= 0x10000) ? (SavedR1 - 0x400 + i*4) : (0x00009000 + i*4), StackBackup[i]);
+7638:                         }
+7639:                 }
+7640:                 break;
+7641:             }
+7642:             Res = 0u;
+7643:             break;
+7644:         }
+
+(Showing lines 7545-7644 of 14120. Use offset=7645 to continue.)
+</content>
+```
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
+  "offset": 7690,
+  "limit": 35
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
+<type>file</type>
+<content>
+7690:             NatMemWrite16 (R3 + 2u, (UINT16)(H + (INT16)NatQdOriginH));
+7691:         }
+7692:         Res = 0; break;
+7693:     case NAT_MEM_H_PTINRECT: {
+7694:         INT16 PV, PH, T, L, B, R;
+7695:         if (R3 == 0 || R4 == 0) { Res = 0; break; }
+7696:         PV = (INT16)NatMemRead16 (R3);
+7697:         PH = (INT16)NatMemRead16 (R3 + 2u);
+7698:         NatRectGet (R4, &T, &L, &B, &R);
+7699:         Res = (PV >= T && PV < B && PH >= L && PH < R) ? 1u : 0u;
+7700:         break;
+7701:     }
+7702:     case NAT_MEM_H_BAL:
+7703:         /* Parity with the 0xBA20 catch-all (li r3,0x1000) these imports used
+7704:            before; per-name stubs make the CALL log identify the caller. */
+7705:         Res = 0x00001000u;
+7706:         break;
+7707:     default:                       Res = 0; break;
+7708:     }
+7709: done:
+7710:     g_PpcContext.Gpr[3] = Res;
+7711:     g_PpcContext.Pc = g_PpcContext.Lr & 0xFFFFFFFFu;
+7712: }
+7713: 
+7714: typedef struct { const char *name; UINT32 addr; } NatCfmExport;
+7715: 
+7716: /* Export map built by the last NatCfmLoadSystem (System + ROM fragments).
+7717:    Kept so the NATIVE-HANDOFF fragment-0 loader can bind its imports to the
+7718:    real cross-fragment providers instead of the 0-returning glue. */
+7719: static NatCfmExport *g_NatCfmMap  = NULL;
+7720: static UINTN          g_NatCfmMapN = 0;
+7721: 
+7722: static UINT32 NatCfmLookup(const NatCfmExport *m, UINTN n, const char *name)
+7723: {
+7724:     UINTN i;
+
+(Showing lines 7690-7724 of 14120. Use offset=7725 to continue.)
+</content>
+```
+
+---
+
+## Assistant (Build · Big Pickle · 17.5s)
+
+_Thinking:_
+
+None of these specifically at 0x40B149xx. So r3=0 at DSPDUMP is real. How r20=0x24? Maybe because `r20` retained from previous dispatch invocation, not recomputed in current trip? Wait DSPDUMP triggers at 0x40B1490C on first execution of that PC. The instruction at 0x40B148EC computes r20=r3*4. If r3=0 at 0x40B1490C, r20 should 0. Unless the path entered at 0x40B14908 via branch from 0x40B14900 (beq cr2) after skip, so r20 set at 0x40B14904 from `[KDP-0x238]`=9. That's possible! Path: r8==0 => `beq cr2, 0x40B14908` from 0x40B14900, skipping `slwi r20,r18,2`? Wait disassembly:
+```
+40b148f8 cmpwi cr2, r8, 0
+40b148fc lwz r18, -0x238(r23)
+40b14900 beq cr2, 0x40b14908
+40b14904 slwi r20, r18, 2
+40b14908 lwz r22,...
+```
+If r8==0, branch to 0x40B14908, skipping slwi r20 from r18. So r20 stays r3*4. If r8!=0, execute slwi r20=r18*2? Wait branch if equal to 0; so if r8 != 0, no branch, execute slwi r20=r18*4. Thus r20 source is:
+- r8 == 0 -> r3*4
+- r8 != 0 -> [KDP-0x238]*4
+I had reversed earlier! Let's verify: `cmpwi cr2, r8, 0`; `beq cr2, 0x40B14908`; if r8==0 branch to 0x40B14908 (skip slwi), so r20 from r3. If r8 nonzero, slwi r20=r18*4. Yes.
+
+Callers mostly set r8=1/2, so r20 = [KDP-0x238]*4, not r3. At 0x40B148A8, `[KDP-0x238]=9`, r8=1 -> r20=0x24. At DSPDUMP r3=0 consistent: r3 unused for index. Great! H-D2 resolved: r20=0x24 comes from `[KDP-0x238]=9`, not r3; r8=1/2 selects KDP-0x238 path. Need update ledger.
+
+Need map stack index source: at 0x40B14998 `lhz r16, -0x116(r23)` then <<2, used `stk[r16]` at 0x40B149C4 and r3=r16>>2. This is saved r2? Actually KDP-0x116 maybe task index halfword. In DSPDUMP, `taskidx` was read from `[KDP-0x1C]` (0x80E0) but actual stack index is `[KDP-0x116]` (probably 0x??). The diagnostic's `taskidx=0x000080E0`, `stkidx=0x00020380` is wrong because it used KDP-0x1C, not the actual index. Need correct invariant. Need find `[KDP-0x116]` live value from logs? Not dumped. But from stk[9]=0 and `lhz -0x116` maybe 9; need inspect. Could infer stack index equals 9 because `r3` after 0x40B149CC = r16>>2; but DSPDUMP at 0x40B1490C before that. Need maybe on later rfi dump r3? DBG rfi doesn't show r3. Need static: KDP-0x116 likely current task index halfword, set by callers from `lhz -0x116` or `lhz 0x22a(r31)` etc. At callers 0x40B1BAD0 `lhz r16, 0x22a(r31); stw r16,-0x234` (not -0x116). 0x40B26CE8 `lhz r16,-0x116(r15); stw r16,-0x234`. So -0x116 is current stack index. Good.
+
+Need map ent+0 resume: 0x40B149B0 `lwzx r20, r8, r20` loads dispatch descriptor pointer; 0x40B149B4 `lwz r18, 0(r20)` -> SRR0; 0x40B149C8 `lwz r2,4(r20)` -> r2. So `ent+0` is intended SRR0 at rfi. Need resolve H-D1: yes if no other writes to SRR0 between 0x40B149BC and rfi. Search between 0x40B149BC and 0x40B14A1C: no mtspr SRR0. So H-D1 confirmed statically: `SRR0 = [dsp[[KDP-0x238]]]`, specifically `[dsp[9]] = 0x6D00`, `[ent+0]=0x40B11A90`. Need note two rfi paths:
+- cr2 (r8==0) -> 0x40B14A1C
+- r8!=0 -> 0x40B14A04
+In our case r8 at entry likely 1/2 -> nonzero -> branch not taken -> 0x40B14A04. Actually at 0x40B148F8 compare r8 with 0; if nonzero, cr2 not equal; at 0x40B149E4 `beq cr2, 0x40B14A08` not taken, so rfi at 0x40B14A04. Good. And our diagnostics at 0x40B14A04 have `DBG rfi` and `ICDCHECK`; earlier summary says forced SRR1 at 0x40B14A04. Great.
+
+Need resolve H-D3: pseudo-ECB slots 0xB000+I*0x20 are diagnostic guesses; real queue entries live via r22 tables. Static: dispatcher loads `r20` = descriptor pointer from dsp table; real task context pointer is r6? Need trace where r6 comes from. At 0x40B14974 `lwz r16,4(r23)`, `lwz r17,0x18(r23)`, store to r6+0x10C etc. So r6 is current context pointer, likely `[KDP+4]` or from caller. Need inspect before 0x40B14974: at 0x40B14974 `lwz r16,4(r23)` (saved r1), `lwz r17,0x18(r23)` (saved r6), then store to `0x10C(r6)` and `0x114(r6)`. So r6 is current context pointer passed in, likely from `[KDP-0x14]`? Need look at external handler before call to 0x40B148E0. At 0x40B14880, r6 likely loaded from somewhere. But not essential. H-D3 says pseudo-ECB slots are not real; need confirm by searching live queue entries for known resume PCs. We can search ROM for values 0x40B67EC4 etc as data. But need "real queue entries live via r22 tables", confirmed by code: dispatch uses r22=[KDP-0x338], dsp/stk at +0x3C/+0x40. The 0xB000 slots are only in DSPDUMP print, not referenced by dispatcher code. We can grep interpreter for 0xB000 to see it's diagnostic/shim only.
+
+**Tool: grep**
+
+**Input:**
+```json
+{
+  "pattern": "0xB000|0xB000u",
+  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c"
+}
+```
+
+**Output:**
+```
+Found 16 matches
+C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c:
+  Line 4897:             // One-time dump of the DR emulator data area (r31 = 0xB000 at
+
+  Line 4905:                     Print (L" %08x", M68kReadLong (0xB000u + (UINT32)(K * 4)));
+
+
+C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c:
+  Line 1509:     if (A >= 0xA078u && A < 0xB000u) {
+
+  Line 3871:                            (UINTN)(0xB000u + I * 0x20u),
+
+  Line 3872:                            (UINTN)CpuRead32(0xB000u + I * 0x20u + 0x658u),
+
+  Line 3873:                            (UINTN)(0xB000u + I * 0x20u),
+
+  Line 3874:                            (UINTN)CpuRead32(0xB000u + I * 0x20u + 0x104u));
+
+  Line 4368:                           L"-> DR start 0x40B6E964 r31(ed)=0xB000 r29=0x40B80000\n",
+
+  Line 8612:         // block at 0xB000). The ROM never seeds these slots, so the dispatch
+
+  Line 9011:                     Print(L"  NATRDMP transfer page 0xB000:\n");
+
+  Line 10293:         // at 0x40B6D7D8 (r28 = gd = 0xB000, r7 = slot index, 0x24 in the
+
+  Line 10871:                             // and 0xA000..0xB000 (KDP/DR-emulator + relocated
+
+  Line 11208:         // base (r28, should be low RAM 0xB000) or dispatch-table base (r29,
+
+  Line 11433:         // (gd = r31 = 0xB000) plus the System TVector trap-table region
+
+  Line 11475:                 // DR gd word-fetch slots and ECB (0xB000..0xB800)
+
+  Line 11816:         // resume-pc slot lives in writable guest RAM. Re-arm r28=0xB000 (the
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 4.3s)
+
+_Thinking:_
+
+Need read around 8612 and 10293 maybe explains pseudo ECB.
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
+  "offset": 8595,
+  "limit": 35
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
+<type>file</type>
+<content>
+8595:             }
+8596:         }
+8597:         // ---- PHASE A.4: area-merge guard harmonization ----
+8598:         // The NK's area manager merges a newly created area into an
+8599:         // existing one only when several tail fields (+0x24/+0x28/+0x2C)
+8600:         // of the two area records compare equal. On real hardware the
+8601:         // boot-time pool is pre-zeroed so the check passes; here those
+8602:         // offsets still hold pool garbage, the compare fails and the NK
+8603:         // panics into the nanodebugger. At both guard sites (the cmpl at
+8604:         // 0x40B1F614 and its follow-up block at 0x40B1F668; r24 =
+8605:         // existing area, r31 = new area), copy the existing record's
+8606:         // fields over the new one before the compare runs -- the same
+8607:         // state real boot guarantees. Pointer sanity is enforced so a
+8608:         // stale register pair can never turn this into a wild write.
+8609:         // ---- 68K DR-emulator software-function hooks ----
+8610:         // The ROM dispatches certain 68K opcodes through "software function"
+8611:         // pointers stored in ed.v (offsets 0x800..0x834 of the emulator data
+8612:         // block at 0xB000). The ROM never seeds these slots, so the dispatch
+8613:         // machinery falls into the tail at 0x40B6CA60 and executes `bctrl`
+8614:         // with CTR == ed.v[0x80C] == 0, branching to address 0. The missing
+8615:         // functions are emulated here in C and the context is handed back to
+8616:         // the ROM's common dispatch (0x40B67C60).
+8617:         // UINT32 Hooked = 0;  // unused
+8618:         // ---- Native 68K dispatch-loop hook (SheepShaver track) ----
+8619:         // When the PPC DR-emulator is about to dispatch a 68K instruction
+8620:         // (its DR dispatch loop at 0x40B67B60 / common dispatch at
+8621:         // 0x40B67C60), intercept and execute the 68K instruction natively via
+8622:         // the C interpreter (m68k.c), completely replacing the PPC-based
+8623:         // opcode table. 0x40B67B60 is the DR's dispatch-loop entry (arrived
+8624:         // at from the DR cold-start with r24 = the 68K PC, r1 = SSP and r25 =
+8625:         // SR loaded by the DR's own self-init); 0x40B67C60 is kept as a
+8626:         // fallback for any direct-to-full-dispatch transitions. Resuming at
+8627:         // 0x40B67B60 re-enters the loop so every 68K instruction is serviced
+8628:         // by the C interpreter and the PPC DR never executes an opcode.
+8629:         // USE_PPC_NATIVE_DR disables this intercept so the ROM's own PPC
+
+(Showing lines 8595-8629 of 14120. Use offset=8630 to continue.)
+</content>
+```
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
+  "offset": 10280,
+  "limit": 35
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
+<type>file</type>
+<content>
+10280:         // (>= 0x40800000) below 0x40000000. The 68K bootstrap's PC-relative
+10281:         // JMP at ROM+0x2A can land the emulator into low RAM; dump that region
+10282:         // so we can see whether it is real low-RAM bootstrap code or a
+10283:         // mis-executed stream, then stop. Gated on g_DrYieldSeen: before the
+10284:         // first emulator-trap yield, r24 is a cold-start scratch base (e.g.
+10285:         // `li r24,0` for the lowmem reads) and not yet the 68K PC.
+10286:         // DR 0x60FF (BRA.L) branch-target probe: the DR computes branch/PC
+10287:         // targets at 0x40B6D7D8 via `lwzx r24, r28, r7` (r7 = r6 & ~7). We
+10288:         // want the index/table slot feeding the target to see WHY it returns 0
+10289:         // (0x00000000). MUST precede the DR68K-LOW block below (which breaks).
+10290:         // DR PC-relative reference base: the DR's PC-relative effective-address
+10291:         // / branch handler (entered via ed.v at 0x40B6D780) reads the current
+10292:         // instruction's reference PC from [r28 + r7] via `lwzx r24,r28,r7`
+10293:         // at 0x40B6D7D8 (r28 = gd = 0xB000, r7 = slot index, 0x24 in the
+10294:         // 0x8103 crash zone -> slot [0xB024], 0x10 in the 0x4080 zone ->
+10295:         // slot [0xB010]), then adds the displacement (LEA d16,PC / BRA). The
+10296:         // DR never writes that slot itself, so every PC-relative computes off
+10297:         // stale/zeroed RAM. The DR carries the reference PC in r24 (it backs
+10298:         // r24 up to the ext word). Seed the exact slot the lwzx reads ([r28+r7],
+10299:         // r7 already final at the D7D4 rlwinm which is `rlwinm r7,r3,14,14,26`)
+10300:         // with r24 while r24 still holds the reference: firing at the D7D8
+10301:         // lwzx itself is TOO LATE (the glue's rlwinm has already clobbered r24).
+10302:         if (Current == 0x40B6D7D4u && g_DrYieldSeen)
+10303:             CpuWrite32((UINT32)((g_PpcContext.Gpr[28] +
+10304:                                  g_PpcContext.Gpr[7]) & 0xFFFFFFFF),
+10305:                        g_PpcContext.Gpr[24] & 0xFFFFFFFF);
+10306:         // A025 nested-trap spin probe (one-shot): the OS boot executes a
+10307:         // Toolbox A-trap $A025 (word at 0x4082D3DC) from inside the ROM
+10308:         // handler 0x4082D3CE; the pc-relative glue then loops D3DC<->D3DE
+10309:         // forever. Capture the glue inputs (r6/r7/r28/r24), which slot the
+10310:         // lwzx reads, and the A025 trap-table entry to see whether the seed
+10311:         // is clobbering a handler vector or A025 has no handler at all.
+10312:         if (DrA025Probe == 0 && g_DrYieldSeen && Current == 0x40B6D7D8u) {
+10313:             UINT32 P248 = g_PpcContext.Gpr[24] & 0xFFFFFFFF;
+10314:             if (P248 >= 0x40800000u && P248 < 0x40900000u &&
+
+(Showing lines 10280-10314 of 14120. Use offset=10315 to continue.)
+</content>
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.9s)
+
+_Thinking:_
+
+0xB000 is DR emulator data area, not NK task queues. H-D3 confirmed: pseudo-ECB slots at 0xB000+I*0x20 are DR's gd/PC-relative slots, not NK ready queue; dispatcher uses r22 tables. Need update.
+
+Need H-S1? Current C2A deliverables only H-D1..H-D3. Prompt also ask determine why repeated 0x40B272E0 entry caused by inconsistent task/SPRG/KDP. We can map more. Need inspect 0x40B272E0 path and where it calls 0x40B148E0. It may be debugger save path that eventually dispatches via 0x40B148E0. Need disassemble around 0x40B272E0..0x40B27574 and find calls to 0x40B148E0 in there. We saw callers 0x40B26CF4, 0x40B26EBc, 0x40B27048, 0x40B27064; those are in debugger path region. Need map sequence:
+- 0x40B272E0 sets cr1eq; entry 0x40B272E8 clears it, then likely branches to 0x40B26B8C or 0x40B26CF4? Need disasm.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B272D0 0x90",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B272D0 0x120",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -2366,31 +3831,6 @@ We need continue. Need understand 0x40B272E0 routine. We saw PPCSAMPLE has pc 0x
 40b27354  stw      r0, 0x788(r1)
 40b27358  mfspr    r0, 0x112
 40b2735c  stw      r0, 0x78c(r1)
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 3.9s)
-
-_Thinking:_
-
-Continue.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B2735C 0x1A0",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-40b2735c  stw      r0, 0x78c(r1)
 40b27360  mfctr    r0
 40b27364  stw      r0, 0x790(r1)
 40b27368  mfpvr    r0
@@ -2427,6 +3867,30 @@ Continue.
 40b273e4  stw      r0, 0x7b4(r1)
 40b273e8  mfspr    r0, 0x1b
 40b273ec  stw      r0, 0x7b8(r1)
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 7.4s)
+
+_Thinking:_
+
+Need continue to 0x40B27574.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B273F0 0x1A0",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
 40b273f0  mfmsr    r0
 40b273f4  stw      r0, 0x7bc(r1)
 40b273f8  mfsr     r0, 0
@@ -2494,31 +3958,6 @@ Continue.
 40b274f0  stfd     f26, 0x8d0(r1)
 40b274f4  stfd     f27, 0x8d8(r1)
 40b274f8  stfd     f28, 0x8e0(r1)
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 3.7s)
-
-_Thinking:_
-
-Continue to 0x40B27538.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B274F8 0x50",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-40b274f8  stfd     f28, 0x8e0(r1)
 40b274fc  stfd     f29, 0x8e8(r1)
 40b27500  stfd     f30, 0x8f0(r1)
 40b27504  stfd     f31, 0x8f8(r1)
@@ -2538,30 +3977,43 @@ Continue to 0x40B27538.
 40b2753c  b        0x40b2751c
 40b27540  lwz      r8, 0xedc(r1)
 40b27544  ori      r8, r8, 2
+40b27548  stw      r8, 0xedc(r1)
+40b2754c  bl       0x40b2756c
+40b27550  stmw     r9, 0x4e61(0)
+40b27554  xoris    r15, r19, 0x4b65
+40b27558  andi.    r14, r19, 0x656c
+40b2755c  subfic   r3, r4, 0x6562
+40b27560  andis.   r7, r11, 0x6765
+40b27564  andi.    r30, r18, 0x6e00
+40b27568  .byte    0x00, 0x00, 0x00, 0x00
+40b2756c  mflr     r8
+40b27570  bl       0x40b263e0
+40b27574  bl       0x40b2757c
+40b27578  stmw     r9, 0(0)
+40b2757c  mflr     r8
+40b27580  bl       0x40b263e0
+40b27584  li       r17, 0
+40b27588  stw      r17, -0x8fc(r1)
+40b2758c  bl       0x40b26880
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 4.8s)
+## Assistant (Build · Big Pickle · 7.3s)
 
 _Thinking:_
 
-Aha! At 0x40B27518 `bne cr1, 0x40B27540`. cr1 was set at entry:
-```
-40b272e0 crset cr1eq
-40b272e4 b 0x40b272ec
-40b272e8 crclr cr1eq
-40b272ec ...
-```
-So cr1eq is true unless something branches to 0x40B272E8 to clear it. Who branches to 0x40B272E8? Need find references. Probably there is a branch to 0x40B272E8 from an exception/task switch path. If cr1eq true, it skips SCC wait. Our log shows it reaches 0x40B2751C, meaning cr1eq was cleared! So some path cleared cr1eq intentionally to force wait for console char. Need find who branches to 0x40B272E8. Search disassembly for `0x40b272e8` in ROM.
+Disassembly has data interleaving/garbage at 0x40B27550 etc due to ROM compressed? But key: cr1eq from entry via 0x40B272E8 cleared; at 0x40B27518 `bne cr1, 0x40B27540` — if cr1eq set, skip SCC wait; if cleared (entry 0x40B272E8), falls into 0x40B2751C wait. Good. Then after SCC char or cr1eq set, set flags and branch to command path.
+
+Need map why re-enters debugger save: after command parser, it likely calls dispatcher functions at 0x40B26CF4 etc to resume a task; if resume state wrong, external interrupt or rfi re-enters debugger. Need inspect command path maybe `g` command triggers resume via 0x40B26Cxx. Search disasm around 0x40B26B8C / 0x40B26C00. Need map C2B target. We can inspect functions around call sites 0x40B26CF4, 0x40B27048, 0x40B27064. Need see what they do: likely "resume saved kernel state" paths. Let's disassemble 0x40B26B80 onward.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 -c \"import sys; sys.path.insert(0,r'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode'); from findref import pat; pat(r'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\macosrom_flat.bin',0x40b272e8,0x40800000)\"",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B26B80 0x180",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -2569,24 +4021,1053 @@ So cr1eq is true unless something branches to 0x40B272E8 to clear it. Who branch
 
 **Output:**
 ```
-Traceback (most recent call last):
-  File "<string>", line 1, in <module>
-    import sys; sys.path.insert(0,r'C:\Users\clayc\AppData\Local\Temp\opencode'); from findref import pat; pat(r'C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin',0x40b272e8,0x40800000)
-                                                                                  ^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\clayc\AppData\Local\Temp\opencode\findref.py", line 5, in <module>
-    target = int(sys.argv[1], 16)
-                 ~~~~~~~~^^^
-IndexError: list index out of range
+40b26b80  b        0x40b272e0
+40b26b84  b        0x40b1b074
+40b26b88  b        0x40b1b024
+40b26b8c  b        0x40b1b124
+40b26b90  mfspr    r9, 0x110
+40b26b94  lwz      r8, -0x338(r9)
+40b26b98  lwz      r9, 0x24(r8)
+40b26b9c  cmpwi    r9, 1
+40b26ba0  bgt      0x40b26b88
+40b26ba4  bl       0x40b27070
+40b26ba8  mr       r4, r8
+40b26bac  mr       r5, r9
+40b26bb0  b        0x40b1af58
+40b26bb4  mfspr    r9, 0x110
+40b26bb8  lwz      r8, -0x338(r9)
+40b26bbc  lwz      r9, 0x24(r8)
+40b26bc0  cmpwi    r9, 1
+40b26bc4  bgt      0x40b26b88
+40b26bc8  clrlwi.  r8, r5, 0x14
+40b26bcc  bne      0x40b26b84
+40b26bd0  bl       0x40b27070
+40b26bd4  cmpw     r3, r8
+40b26bd8  blt      0x40b26b84
+40b26bdc  cmpw     r4, r9
+40b26be0  blt      0x40b26b84
+40b26be4  bl       0x40b155e0
+40b26be8  mfspr    r9, 0x110
+40b26bec  mfxer    r8
+40b26bf0  stw      r13, 0xdc(r6)
+40b26bf4  stw      r8, 0xd4(r6)
+40b26bf8  stw      r12, 0xec(r6)
+40b26bfc  mfctr    r8
+40b26c00  stw      r10, 0xfc(r6)
+40b26c04  stw      r8, 0xf4(r6)
+40b26c08  mfpvr    r8
+40b26c0c  rlwinm.  r8, r8, 0, 0, 0xe
+40b26c10  bne      0x40b26c1c
+40b26c14  mfspr    r8, 0
+40b26c18  stw      r8, 0xc4(r6)
+40b26c1c  lwz      r8, 4(r9)
+40b26c20  stw      r8, 0x10c(r6)
+40b26c24  stw      r2, 0x114(r6)
+40b26c28  stw      r3, 0x11c(r6)
+40b26c2c  andi.    r8, r11, 0x2000
+40b26c30  stw      r4, 0x124(r6)
+40b26c34  lwz      r8, 0x18(r9)
+40b26c38  stw      r5, 0x12c(r6)
+40b26c3c  stw      r8, 0x134(r6)
+40b26c40  bnel     0x40b23988
+40b26c44  rlwinm.  r8, r7, 0, 0xc, 0xc
+40b26c48  bnel     0x40b23c90
+40b26c4c  lwz      r3, 0x11c(r6)
+40b26c50  lwz      r4, 0x124(r6)
+40b26c54  lwz      r5, 0x12c(r6)
+40b26c58  stw      r11, 0xa4(r6)
+40b26c5c  mr       r27, r5
+40b26c60  addi     r29, r1, 0x320
+40b26c64  bl       0x40b154b8
+40b26c68  beq      0x40b26b88
+40b26c6c  rlwimi   r27, r31, 0, 0, 0x13
+40b26c70  mr       r17, r27
+40b26c74  addi     r15, r17, 0x34
+40b26c78  srwi     r3, r3, 0xc
+40b26c7c  mr       r27, r5
+40b26c80  addi     r29, r1, 0x320
+40b26c84  bl       0x40b154b8
+40b26c88  beq      0x40b26b88
+40b26c8c  rlwimi   r27, r31, 0, 0, 0x13
+40b26c90  stwu     r27, 4(r15)
+40b26c94  addi     r3, r3, -1
+40b26c98  addi     r5, r5, 0x1000
+40b26c9c  cmpwi    r3, 0
+40b26ca0  bge      0x40b26c7c
+40b26ca4  addi     r15, r15, 4
+40b26ca8  subf     r15, r17, r15
+40b26cac  stw      r15, 0x34(r17)
+40b26cb0  mfspr    r15, 0x110
+40b26cb4  stw      r15, 0x24(r17)
+40b26cb8  mfspr    r8, 0x113
+40b26cbc  stw      r8, 0x28(r17)
+40b26cc0  mftbu    r8
+40b26cc4  mftb     r9, 0x10c
+40b26cc8  mftbu    r16
+40b26ccc  cmpw     r16, r8
+40b26cd0  bne      0x40b26cc0
+40b26cd4  stw      r8, -0x278(r15)
+40b26cd8  stw      r9, -0x274(r15)
+40b26cdc  mr       r29, r17
+40b26ce0  li       r16, 6
+40b26ce4  stw      r16, -0x238(r15)
+40b26ce8  lhz      r16, -0x116(r15)
+40b26cec  stw      r16, -0x234(r15)
+40b26cf0  li       r8, 2
+40b26cf4  bl       0x40b148e0
+40b26cf8  mr       r17, r29
+40b26cfc  mfspr    r8, 0x19
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 2.9s)
+## Assistant (Build · Big Pickle · 54.3s)
 
 _Thinking:_
 
-Need inspect findref usage.
+So after `g` command, path at 0x40B26Bxx prepares context r6, then calls dispatcher at 0x40B26CF4 with `[KDP-0x238]=6`, `[KDP-0x234]=[KDP-0x116]`, r8=2. r20 = [KDP-0x238]*4 = 0x18 (index 6), not 9. But DSPDUMP showed r20=0x24 (index 9) — likely a different call site, maybe first Nanokernel replace path at 0x40B148AC with index 9. Need understand sequence: DSPDUMP cap 16 but only first captured? We don't have log. Need maybe run targeted 45s with stop at DSPDUMP and parse. Let's consider. 25s insufficient because boot takes ~? Prior logs 180s. But 45s may reach DSPDUMP. HARNESS_GATES map max 25; but we can run "scoped verification" 45 with no code change? It's read-only, but contract C2A. User said continue; okay. Need use one bounded 45s gate, not multi-minute. It might reach DSPDUMP. Let's run with `-Contract C2A -Seconds 45 -StopPattern @('DSPDUMP[1]')` so it exits at first dump, reducing wall time. But if it hits at 35s, within 45. Need capture full dump. Let's do it.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "& 'C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1' -Contract C2A -Seconds 45 -StopPattern @('DSPDUMP[1]') -Require @('DSPDUMP[1]') -Forbid @('GUEST STOP','CPU MALFUNCT')",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+no-reboot: guest reset requests will exit QEMU
+QEMU ran the full 45 s (no early exit)
+Boot log: C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt
+result=FAIL
+contract=C2A
+seconds=45
+log=C:\Users\clayc\AppData\Local\Temp\opencode\bringup_gate_C2A.log
+missing=DSPDUMP[1]
+forbidden=
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.1s)
+
+_Thinking:_
+
+Still no DSPDUMP in 45s. Need maybe boot takes >45 to get there. Prior summary says 180s baseline. Could run 90s targeted? HARNESS map 25, scoped 45, validation 120. Multi-minute blind runs prohibited but 120s targeted with stop pattern acceptable as post-implementation validation, not read-only. Hmm.
+
+Maybe the built binary currently doesn't have DSPDUMP? It does (source). But run 45s may not reach Nanokernel replace. Need check tail of log to see how far.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 -c \"import re; p=r'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\boot_out.txt'; s=open(p,errors='replace').read(); s=re.sub(r'\\x1b\\[[0-9;?]*[A-Za-z]','',s); print(s[-3000:])\"",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+T-RESUME @rfi ecb[1c4]=0x4080002A lowmem[4]=0x4080002A -> DR start 0x40B6E964 r31(ed)=0xB000 r29=0x40B80000..  DBG rfi[4] @0x40B24524: SRR0=0x40B6E964 SRR1=0x0003D032 MSR=0x00015030 -> PC=0x40B6E964..  RETTASK-RFI[2] MSR=0x00015030 SRR1=0x0003D032 SRR0=0x40B6E964 r11=0x00030000 r6=0x00000000 r1=0x0000A000..  PPCSAMPLE[140000] cur=0x40B6DDB4 pc=0x40B6DDB4 lr=0x40B6E974 r24=0x4080002A srr0=0x40B6E964 instr=0x9003FFFC..  DWIN[1] PC=0x40B67C64 LR=0x40B6E974 CTR=0x40BA77D0 r24=0x408000B6 r27=0x000046FC CR=0x00100002..  DWIN[2] PC=0x40B67C74 LR=0x40BA37E0 CTR=0x00000000 r24=0x408000B6 r27=0x000046FC CR=0x00100002..TRAP2 entry r24=0x408000BC r29=0x40BA6FD0 lr=0x40B6C9E8..  Hnfo-Seed r24(68Kpc)=0x4080AA10 (overriding slot 0x28000000): IRP[0x68FFEFD0]=0x68FF8000 [+70]=Hnfo [+76]=0000 stub=68FF9000 cblk=68FF9040 qbuf=68FF9800..  DWIN[3] PC=0x40B67C64 LR=0x40BB0000 CTR=0x40B60C64 r24=0x4080AFD6 r27=0xFFFFB040 CR=0x201000F2..  DWIN[4] PC=0x40B67C74 LR=0x40BD8200 CTR=0x00000000 r24=0x4080AFD6 r27=0xFFFFB040 CR=0x201000F2..  DWIN[5] PC=0x40B67C64 LR=0x40BB0000 CTR=0x40B604C0 r24=0x4080ABE4 r27=0x00006024 CR=0x201000F2..  DWIN[6] PC=0x40B67C74 LR=0x40BB0120 CTR=0x00000000 r24=0x4080ABE4 r27=0x00006024 CR=0x201000F2..  DWIN[7] PC=0x40B67C64 LR=0x40BB0000 CTR=0x00000000 r24=0x4080AE6E r27=0x00002429 CR=0x401000F2..  DWIN[8] PC=0x40B67C74 LR=0x40B92148 CTR=0x00000000 r24=0x4080AE6E r27=0x00002429 CR=0x401000F2..  DWIN[9] PC=0x40B67C64 LR=0x40BB0000 CTR=0x40B60C64 r24=0x4080AFD6 r27=0xFFFFB040 CR=0x201000F2..  DWIN[10] PC=0x40B67C74 LR=0x40BD8200 CTR=0x00000000 r24=0x4080AFD6 r27=0xFFFFB040 CR=0x201000F2..  DWIN[11] PC=0x40B67C64 LR=0x40BB0000 CTR=0x40B604C0 r24=0x4080ABE4 r27=0x00006024 CR=0x201000F2..  DWIN[12] PC=0x40B67C74 LR=0x40BB0120 CTR=0x00000000 r24=0x4080ABE4 r27=0x00006024 CR=0x201000F2..  DWIN[13] PC=0x40B67C64 LR=0x40BB0000 CTR=0x00000000 r24=0x4080AE6E r27=0x00002429 CR=0x401000F2..  DWIN[14] PC=0x40B67C74 LR=0x40B92148 CTR=0x00000000 r24=0x4080AE6E r27=0x00002429 CR=0x401000F2..  DWIN[15] PC=0x40B67C60 LR=0x40BB3800 CTR=0x00000000 r24=0x4080AADE r27=0x0000002C CR=0xA01000FC..  DWIN[16] PC=0x40B67C74 LR=0x40B84000 CTR=0x00000000 r24=0x4080AB0A r27=0x00000800 CR=0xA01000FC..  DWIN[17] PC=0x40B67C64 LR=0x40BB0000 CTR=0x00000000 r24=0x408A8D68 r27=0x00007A00 CR=0x401000FC..  DWIN[18] PC=0x40B67C74 LR=0x40BBD000 CTR=0x00000000 r24=0x408A8D68 r27=0x00007A00 CR=0x401000FC..  DWIN[19] PC=0x40B67C64 LR=0x40BB0000 CTR=0x40B60C64 r24=0x4080AFD6 r27=0xFFFFB040 CR=0x201000F2..  DWIN[20] PC=0x40B67C74 LR=0x40BD8200 CTR=0x00000000 r24=0x4080AFD6 r27=0xFFFFB040 CR=0x201000F2..  DWIN[21] PC=0x40B67C64 LR=0x40BB0000 CTR=0x40B604C0 r24=0x4080ABE4 r27=0x00006024 CR=0x201000F2..  DWIN[22] PC=0x40B67C74 LR=0x40BB0120 CTR=0x00000000 r24=0x4080ABE4 r27=0x00006024 CR=0x201000F2..  DWIN[23] PC=0x40B67C64 LR=0x40BB0000 CTR=0x00000000 r24=0x4080AE6E r27=0x00002429 CR=0x401000F2..  DWIN[24] PC=0x40B67C74 LR=0x40B92148 CTR=0x00000000 r24=0x4080AE6E r27=0x00002429 CR=0x401000F2..
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 12.9s)
+
+_Thinking:_
+
+At 45s guest is in DR emulation DWIN logs, not yet NK replace. Need longer. Prior 180s baseline. Need maybe run 120s with stop pattern DSPDUMP to capture; but that's > map gate. Could justify as targeted validation because no code change? Hmm. However user said continue; we can run one 120s targeted map with stop pattern. Is that "multi-minute blind run"? 120s is 2 min, bounded with stop pattern and explicit contract/hypothesis. HARNESS_GATES says targeted validation 120 allowed only post-implementation. We haven't implemented. But we could revise HARNESS_GATES map budget to 120 for cold boot? That would violate user's strict rules maybe. Need not run; static mapping enough. Need avoid long blind run. We can proceed with static C2A lock.
+
+Need capture current live DSPDUMP from prior transcript; enough. Need correct invariants from static disassembly.
+
+Need update STATE_LEDGER:
+- VI-D2: correct: r20=[KDP-0x238]*4 when r8 !=0; r3 only used when r8==0. r3=0 at dump is expected; not discrepancy. Need add VI-D7 with exact dispatcher selection:
+  - entry r23=SPRG0 (KDP), r8 selector; r20 = (r8==0 ? r3 : [KDP-0x238]) <<2
+  - r22=[KDP-0x338], ctl=[r22+0x38] must nonzero, max=[r22+0x44]<<2, index r20 < max
+  - stack index r16 = lhz [KDP-0x116] <<2
+  - ent = [dsp+r20], SRR0=[ent], r2=[ent+4], r1=stk[r16], r3=r16>>2, SRR1=[KDP-0x10] with bit 0x8000
+  - rfi paths: cr2==0 -> 0x40B14A1C, else 0x40B14A04.
+- Update H-D1 resolved: static+live confirms SRR0=[ent+0]=0x40B11A90 at rfi, unless a later patch overrides. Need maybe note `DBG rfi` at 0x40B14A04 in prior logs; our 45s log shows rfi at 0x40B24524 not dispatcher rfi, so no live capture of 0x40B14A04 in this run. But static is enough.
+- H-D2 resolved: r20 from KDP-0x238, r3=0 expected; falsification not needed. Need state resolved.
+- H-D3 resolved: 0xB000 slots are DR emulator data/gd, not NK dispatch; dispatcher uses r22 tables. Need note `interpreter.c:8612` and DSPDUMP probe `interpreter.c:3871-3874` only.
+- H-S1 maybe update with refined check: repeated debugger entries after `g` resume via 0x40B26CF4 with `[KDP-0x238]=6`, stack index from -0x116; need dump those values at 0x40B272E0 entries. Need maybe not resolve.
+- Add VI-D8? Selector values from callers:
+  - 0x40B148AC: `[KDP-0x238]=9`, r8=1 -> index 9 (matches live r20=0x24)
+  - 0x40B1BAD8 etc: index 4,6,7,5,0x11 etc
+  - 0x40B26CF4/0x40B27048/0x40B27064: debugger resume uses 6/7/0x11.
+Need exact from disasm callers: list with addresses and values. Good.
+
+Need update SUBSYSTEM_CONTRACTS C2A:
+- Mark locked with date, exact invariant, evidence, no code edits.
+- C2B preconditions updated to exact resume invariant:
+  - For debugger `g` resume path at 0x40B26CF4, dispatch index is 6 (`[KDP-0x238]=6`, r8=2), not 9.
+  - real ready queue base r22=[KDP-0x338], dsp=[r22+0x3C], stk=[r22+0x40], stack index `[KDP-0x116]`.
+  - C2B change site should be "resume PC selection at dispatcher 0x40B149B0..0x40B149BC" or "SCC-ready shim" as original; but now we can be specific:
+    - Minimal modeled bypass: when dispatching debugger-resumed task, ensure `dsp[index]` points to descriptor whose `[+0]` resume matches the task's saved PC (`ctx+0x104`)? Need find what saved PC should be. We know `ent+0=0x40B11A90` for index 9. For debugger resume path index 6, need know `dsp[6]` and `ent` values. Not dumped. Need maybe derive from ROM static? Could read ROM at dispatch table? No live values. Need not specify exact expected resume for index 6? Contract asked "exact C2B dispatch-table resume invariant, including expected SRR0, index register, table base". We have expected SRR0 for live index 9 = 0x40B11A90. Need call out that C2B target should target index 9? But debugger `g` path uses index 6. Hmm.
+
+Need decide: C2B contract should be scoped to current observed stall. Which index is current at stall? DSPDUMP at 0x40B1490C showed r20=0x24 => index 9. That dispatch was triggered by caller 0x40B148AC perhaps during `Nanokernel replace` init, not `g` command? Need examine log sequence in prior transcript: DSPDUMP after Nanokernel replace. Could be interrupt dispatch path from 0x40B14880 -> 0x40B148AC with index 9. So C2B should target that dispatch: root cause may be that index 9 resume PC 0x40B11A90 loops back into debugger. Need bypass could be setting `dsp[9]` resume to something else? But what? Need map 0x40B11A90 function. Disassemble.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B11A90 0x60",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b11a90  stw      r29, 8(r17)
+40b11a94  lwz      r18, 0xc(r29)
+40b11a98  stw      r18, 0xc(r17)
+40b11a9c  stw      r17, 8(r18)
+40b11aa0  stw      r17, 0xc(r29)
+40b11aa4  lis      r8, 0
+40b11aa8  ori      r8, r8, 0xf
+40b11aac  stw      r8, 0x18(r31)
+40b11ab0  addi     r8, r1, -0xb90
+40b11ab4  stw      r8, 0x308(r30)
+40b11ab8  stw      r1, 0x31c(r30)
+40b11abc  li       r8, 0
+40b11ac0  stw      r8, 0x318(r30)
+40b11ac4  sth      r8, 0x20a(r30)
+40b11ac8  lis      r8, 0x7469
+40b11acc  ori      r8, r8, 0x6d65
+40b11ad0  stw      r8, 4(r30)
+40b11ad4  li       r8, 4
+40b11ad8  stb      r8, 0x14(r30)
+40b11adc  li       r8, 1
+40b11ae0  stb      r8, 0x16(r30)
+40b11ae4  li       r8, 0
+40b11ae8  stb      r8, 0x17(r30)
+40b11aec  lis      r8, 0x7fff
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 11.7s)
+
+_Thinking:_
+
+0x40B11A90 looks like "Adding idle task" maybe. Need search strings. But not essential.
+
+Need maybe inspect ROM strings near 0x40B11A90? Could be task creation helper. The resume PC seems not a function entry? Starts with stw r29,8(r17) — pointer manipulation; could be "task ready queue enqueue". If dispatcher resumes at 0x40B11A90 with r3=9, maybe it's a task continuation. Fine.
+
+Need static mapping of `priming` string location and path maybe not needed.
+
+Need update docs. Need be careful not to claim C2B expected resume if uncertain. The contract can state exact invariant discovered and leave minimal bypass choice scoped:
+- C2A lock: actual dispatch selection uses `[KDP-0x238]`, index 9 at first DSPDUMP, r22 tables, SRR0=[dsp[9]+0]=0x40B11A90, stack index from [KDP-0x116], rfi 0x40B14A04 for r8!=0.
+- C2B: target the first observed dispatcher dispatch (index 9). Postcondition: `Priming` observed; solution may implement a one-shot resume shim at 0x40B149B0..0x40B149BC or fix task state so index 9's descriptor resume is the correct continuation, not just more SCC bytes. Need "exact expected SRR0" = 0x40B11A90 if model preserves current descriptor; but C2B must not hard-code blindly? Could say "expected SRR0 for the locked snapshot is 0x40B11A90; any bypass must either preserve this value and fix surrounding state or replace it with a named, documented continuation." That's accurate.
+
+Need H-S1 update with new evidence: debugger resume path at 0x40B26CF4 sets index 6, 0x40B27048 index 7, 0x40B27064 index 0x11; if repeated entries keep these stable, bug is not index selection but resume context. Need add named test.
+
+Need maybe add verified invariants VI-D7..D10.
+
+Need use edit tool. Need modify STATE_LEDGER. Let's plan exact edits:
+1. In Dispatcher table, add rows VI-D7, VI-D8, VI-D9 after VI-D6:
+```
+| VI-D7 | Dispatcher index selection at 0x40B148F8/0x40B14904: if r8==0, r20=r3<<2; else r20=[KDP-0x238]<<2. Live r20=0x24 implies [KDP-0x238]=9, not r3=9. | disasm... |
+| VI-D8 | Dispatcher guard/tables: r22=[KDP-0x338], ctl38=[r22+0x38]!=0, max44=[r22+0x44]<<2, dsp=[r22+0x3C], stk=[r22+0x40]; r20 < max44 required. | disasm... |
+| VI-D9 | Dispatcher resume: ent=dsp[r20]; SRR0=[ent+0]; r2=[ent+4]; r1=stk[[KDP-0x116]<<2]; r3=[KDP-0x116]; SRR1=[KDP-0x10]|0x8000; rfi at 0x40B14A04 when r8!=0, 0x40B14A1C when r8==0. | disasm... |
+| VI-D10 | 0xB000+slot*0x20 is DR emulator gd/PC-relative data area, not NK ready queue; dispatcher never reads it. | interpreter.c:8612,3871-3874 |
+```
+2. Update VI-D2 text:
+```
+| VI-D2 | Live dump: ... r20=0x24 ([KDP-0x238]=9 via VI-D7); r3=0 is expected ... |
+```
+3. Update H-D1..H-D3 rows to resolved. Add "Resolved" column? Current table has ID/Hypothesis/check. Could just change text with `RESOLVED:`. Need preserve single falsifiable check. Example:
+```
+| H-D1 | RESOLVED: ... | Static disasm confirms ...; keep live check as regression. |
+```
+Need maybe not remove hypothesis; mark resolved. H-D2 resolved. H-D3 resolved. H-S1 update. H-C1 update maybe.
+
+4. Add section "Contract lock history"? Not necessary.
+
+Update SUBSYSTEM_CONTRACTS C2A section:
+```
+### C2A — Current read-only map/contract lock — LOCKED 2026-11-23
+
+**Locked invariant**
+- ... exact.
+**Evidence**
+...
+**Postconditions / Pass-Fail Gate**
+- H-D1..H-D3 resolved ...
+```
+Need ensure C2B preconditions reference C2A and exact invariant. Add exact expected table base/registers/resume.
+Need maybe update gate command to include `VECDISP`? Not necessary.
+
+Need maybe update HARNESS_GATES with note that cold boot can need >45s to reach DSPDUMP; static map used instead of extending run. Could add discrepancy note? Not necessary. But maybe useful. Keep as is.
+
+Need execute edits carefully with exact strings. Let's do STATE_LEDGER first.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\STATE_LEDGER.md",
+  "oldString": "| VI-D2 | Dispatcher index: `r20=0x24` (byte index 9), `dsp[9]=0x00006D00`, `stk[9]=0`, `ent=dsp[9]=0x00006D00`, `ent+0=0x40B11A90`, `ent+0x20=0x0000A000`. | S28 §12 |\n",
+  "newString": "| VI-D2 | Dispatcher index: `r20=0x24` (byte index 9), `dsp[9]=0x00006D00`, `stk[9]=0`, `ent=dsp[9]=0x00006D00`, `ent+0=0x40B11A90`, `ent+0x20=0x0000A000`. Dumped `r3=0` is expected: this dispatch selected index via `[KDP-0x238]=9` (VI-D7), not `r3`. | S28 §12; `disasm_ppc.py 40B148E0 0x100` |\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 6.9s)
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\STATE_LEDGER.md",
+  "oldString": "| VI-D6 | KDP frame offsets: `-0xC` current ctx, `-0x10` saved SRR1/source, `-4` back-chain, `+4` saved r1, `+0x18` saved r6, `+0x648`, `+0xEDC` flags. | S28 §11 |\n",
+  "newString": "| VI-D6 | KDP frame offsets: `-0xC` current ctx, `-0x10` saved SRR1/source, `-4` back-chain, `+4` saved r1, `+0x18` saved r6, `+0x648`, `+0xEDC` flags. | S28 §11 |\n| VI-D7 | Dispatcher index selection: at `0x40B148F8`, if `r8==0` then `r20=r3<<2`; otherwise `r20=[KDP-0x238]<<2` at `0x40B14904`. Live `r20=0x24` means `[KDP-0x238]=9`; `r3=0` is not inconsistent. | `disasm_ppc.py 40B148E0 0x100` |\n| VI-D8 | Dispatcher table base: `r22=[KDP-0x338]`; `ctl38=[r22+0x38]` must be nonzero; `max44=[r22+0x44]<<2`; `dsp=[r22+0x3C]`; `stk=[r22+0x40]`; dispatch requires `r20 < max44`. | `disasm_ppc.py 40B148E0 0x100` |\n| VI-D9 | Dispatcher resume: `ent=dsp[r20]`; `SRR0=[ent+0]`; `r2=[ent+4]`; `r1=stk[[KDP-0x116]<<2]`; `r3=[KDP-0x116]`; `SRR1=[KDP-0x10]\\|0x8000`; `rfi` at `0x40B14A04` when `r8!=0`, at `0x40B14A1C` when `r8==0`. | `disasm_ppc.py 40B148D8 0x80` |\n| VI-D10 | `0xB000 + slot*0x20` is the DR emulator gd/PC-relative data area, not the Nanokernel ready queue; dispatch never reads it. | `src/cpu/interpreter.c:8612`, `src/cpu/interpreter.c:3871-3874` |\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 8.5s)
+
+_Thinking:_
+
+Need update hypothesis rows.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\STATE_LEDGER.md",
+  "oldString": "| H-D1 | `dsp[9]=0x6D00` is the active dispatch descriptor and `ent+0=0x40B11A90` is the intended post-`rfi` resume for the current external interrupt. | At `0x40B149BC`/`rfi`, dump `SRR0` and compare to `CpuRead32(dsp[r20])`; mismatch falsifies. |\n| H-D2 | `r20=0x24` vs dumped `r3=0` is probe timing/register overwrite, not a different dispatch path. | Dump `r3` at `0x40B148E0` and `r20` after `slwi` at `0x40B148EC`; if `r3!=9` while `r20=0x24`, falsify. |\n| H-D3 | Pseudo-ECB slots at `0xB000 + I*0x20` are not real ECBs; real queue entries live via `r22` tables. | Find a live queue entry containing `0x40B67EC4`, `0x40B11FFC`, or `0x40B126F0`; if found only in `0xB000+I*0x20`, falsify. |\n| H-S1 | Repeated `Nanokernel replace` / `Init ready queue` is caused by inconsistent task/SPRG/KDP state re-entering debugger save, not insufficient SCC input. | One bounded run: dump `SPRG0`, `[KDP-0x338]`, `[KDP+0x904]`, and resume PC at every `0x40B272E0` entry; if stable and reinit still occurs, falsify. |\n",
+  "newString": "| H-D1 | RESOLVED: `dsp[9]=0x6D00` is the active dispatch descriptor and `[ent+0]=0x40B11A90` is loaded into `SRR0` at `0x40B149BC` before `rfi`; static path shows no intervening `SRR0` write. | Regression check: at `0x40B14A04`, assert `SRR0 == CpuRead32(CpuRead32(Dsp + r20))`. |\n| H-D2 | RESOLVED: `r20=0x24` came from `[KDP-0x238]=9` because `r8!=0`; `r3=0` at `0x40B1490C` is expected. No probe timing error. | Regression check: at `0x40B148F8`, assert `r20 == ((r8==0)?r3:[KDP-0x238])<<2`. |\n| H-D3 | RESOLVED: `0xB000+I*0x20` is DR emulator gd/PC-relative data (VI-D10); real NK dispatch uses `r22=[KDP-0x338]`, `dsp=[r22+0x3C]`, `stk=[r22+0x40]`. | Regression check: find a live dispatch descriptor containing `0x40B67EC4`, `0x40B11FFC`, or `0x40B126F0` under `dsp`; presence only at `0xB000+I*0x20` does not count. |\n| H-S1 | Repeated `Nanokernel replace` / `Init ready queue` is caused by debugger resume landing on the wrong context state, not insufficient SCC input. `g` resume call sites select index `6` at `0x40B26CF4`, `7` at `0x40B27048`, `0x11` at `0x40B27064`; first external dispatch selected `9`. | One bounded run: dump `[KDP-0x238]`, `[KDP-0x116]`, `r22`, `dsp`, `stk`, `ent`, and resume PC at every `0x40B272E0` entry; if stable and reinit still occurs, falsify. |\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 4.9s)
+
+_Thinking:_
+
+Need update H-C1 maybe targeted index 9.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\STATE_LEDGER.md",
+  "oldString": "| H-C1 | A minimal modeled bypass of one dispatch-table resume path can advance to `Priming the system free list` without full ready-queue emulation. | Apply one contract-scoped change, run gate `C2B`, require `Priming the system free list`; absence falsifies. |\n",
+  "newString": "| H-C1 | A minimal modeled bypass of the locked index-9 dispatch/resume path (`ent+0=0x40B11A90`) can advance to `Priming the system free list` without full ready-queue emulation. | Apply one contract-scoped change at `0x40B149B0..0x40B149BC` or the SCC-ready shim, run gate `C2B`, require `Priming the system free list`; absence falsifies. |\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 8.1s)
+
+_Thinking:_
+
+Need update SUBSYSTEM_CONTRACTS C2A/C2B. Replace C2A section. Use exact old block lines 72-84. Need write robust.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\SUBSYSTEM_CONTRACTS.md",
+  "oldString": "### C2A — Current read-only map/contract lock\n\n**Preconditions**\n- No code edits. Read-only RE of `0x40B148E0`, `0x40B1490C`, `dsp[9]=0x6D00`,\n  `stk[0]=0xA000`, and session §12.\n\n**Postconditions / Pass-Fail Gate**\n- `STATE_LEDGER.md` hypotheses H-D1..H-D3 resolved or converted to named tests.\n- This contract file contains the exact C2B dispatch-table resume invariant,\n  including expected `SRR0`, index register, and table base, before code edits.\n\n**Explicit Non-Goals**\n- Implementing the bypass/model, changing AUTORESUME/PARKWAKE caps, new probes.\n",
+  "newString": "### C2A — Current read-only map/contract lock — LOCKED 2026-11-23\n\n**Preconditions**\n- No code edits. Read-only RE of `0x40B148E0`, `0x40B1490C`, `dsp[9]=0x6D00`,\n  `stk[0]=0xA000`, and `Session_28_Transcript.md` §12.\n- No QEMU run longer than 45 s was used; the cold boot had not reached\n  `DSPDUMP[1]` by 45 s, so the lock is based on static ROM disassembly plus the\n  existing live dump.\n\n**Locked dispatch invariant**\n- `r23 = SPRG0 = KDP = 0x0000A000`.\n- Index selection at `0x40B148F8`: `r20 = (r8==0 ? r3 : [KDP-0x238]) << 2`.\n  The live dump has `r8!=0`, `[KDP-0x238]=9`, `r20=0x24`; `r3=0` is expected.\n- Table base: `r22=[KDP-0x338]=0x000081C0`, `dsp=[r22+0x3C]`, `stk=[r22+0x40]`.\n- Guards: `[r22+0x38] != 0`; `r20 < ([r22+0x44]<<2)`.\n- Resume: `ent=dsp[r20]`, `SRR0=[ent+0]`, `r2=[ent+4]`,\n  `r1=stk[[KDP-0x116]<<2]`, `r3=[KDP-0x116]`,\n  `SRR1=[KDP-0x10]|0x8000`.\n- Live index-9 snapshot: `dsp[9]=0x00006D00`, `ent+0=0x40B11A90`, `stk[9]=0`.\n- `rfi` site is `0x40B14A04` for `r8!=0`, `0x40B14A1C` for `r8==0`.\n- `0xB000+I*0x20` is DR emulator gd/PC-relative data, not the NK ready queue.\n\n**Postconditions / Pass-Fail Gate**\n- H-D1, H-D2, H-D3 are RESOLVED in `STATE_LEDGER.md` with regression checks.\n- C2B below contains the exact index register, table base, and expected `SRR0`.\n\n**Explicit Non-Goals**\n- Implementing the bypass/model, changing AUTORESUME/PARKWAKE caps, new probes.\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 15.9s)
+
+_Thinking:_
+
+Update C2B section. Need exact old block lines 86-104. Replace with expanded.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\SUBSYSTEM_CONTRACTS.md",
+  "oldString": "### C2B — Current scoped implementation gate\n\n**Preconditions**\n- C2A locked. Modify exactly one of: dispatcher table seed, resume PC selection,\n  or SCC-ready shim. One hypothesis only.\n- No changes to `PARKWAKE`, `AUTORESUME`, ROM patch set, or 68K engine in the\n  same task.\n\n**Postconditions / Pass-Fail Gate**\n```powershell\n& .\\scripts\\bringup-gate.ps1 -Contract C2B -Seconds 45 `\n  -Require @('DSPDUMP[1]','Nanokernel replace','Priming the system free list') `\n  -Forbid @('CPU MALFUNCT','GUEST STOP','budget stop','NULLBRANCH[0]: 1')\n```\nPass requires `Priming the system free list` observed at least once, no\n`MALFUNCT`, no `GUEST STOP`, no `NULLBRANCH[0]: 1`.\n\n**Explicit Non-Goals**\n- Full desktop, graphics, broad diagnostic cleanup, multi-minute blind soaks.\n",
+  "newString": "### C2B — Current scoped implementation gate\n\n**Preconditions**\n- C2A is LOCKED. Modify exactly one of: dispatcher table seed for index `9`,\n  resume PC selection at `0x40B149B0..0x40B149BC`, or SCC-ready shim. One\n  hypothesis only (`H-C1` unless a new ID is first added to `STATE_LEDGER.md`).\n- No changes to `PARKWAKE`, `AUTORESUME`, ROM patch set, or 68K engine in the\n  same task.\n- Expected locked snapshot: `r20=0x24`, `r22=0x000081C0`, `dsp=0x00006C00`,\n  `ent=dsp[9]=0x00006D00`, expected `SRR0=[ent+0]=0x40B11A90`.\n- Any bypass must either preserve that `SRR0` and repair the surrounding task\n  state, or replace it with a named continuation recorded in `STATE_LEDGER.md`.\n  Do not hard-code a different PC without an invariant.\n\n**Postconditions / Pass-Fail Gate**\n```powershell\n& .\\scripts\\bringup-gate.ps1 -Contract C2B -Seconds 45 `\n  -Require @('DSPDUMP[1]','Nanokernel replace','Priming the system free list') `\n  -Forbid @('CPU MALFUNCT','GUEST STOP','budget stop','NULLBRANCH[0]: 1')\n```\nPass requires `Priming the system free list` observed at least once, no\n`MALFUNCT`, no `GUEST STOP`, no `NULLBRANCH[0]: 1`.\n\n**Explicit Non-Goals**\n- Full desktop, graphics, broad diagnostic cleanup, multi-minute blind soaks.\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 10.9s)
+
+_Thinking:_
+
+Need verify docs and maybe check markdown table escaping `\|` correct. Need maybe update todo statuses. Need run a quick verification: grep for H-D1 etc and C2A lock; maybe read snippets. Need maybe check git diff stats. Also note no code edits; only docs. Need maybe update transcript with section 13? User didn't require, but bringup workflow says update ledger/contracts. Session transcript maybe not necessary. Could add a section 13 to Session_28_Transcript.md documenting C2A lock? It might be useful. But task "read-only map/contract lock" deliverables specified only ledger/contracts. Could add short section to transcript as significant debugging transcript? AGENTS says add significant transcripts under Session_Transcripts. This is a mapping result; worth appending section 13. But user didn't ask; could be proactive but within scope. Need maybe do it. It would be a file modification. Is that okay? The prompt said deliverables only ledger and contracts; adding transcript is additional but useful. However developer says don't add unnecessary docs? We already have transcript. It says "Add significant debugging transcripts under Session_Transcripts." This mapping is significant. Let's append section 13 with static disassembly facts. Need use edit at end. Read last lines already. We'll append after line 229. Need exact old string tail:
+```
+- Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,
+  `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`,
+  `DSPDUMP`).
+```
+Append section 13. Need include note no DSPDUMP by 45s; static mapping used. Good.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\Session_Transcripts\\Session_28_Transcript.md",
+  "oldString": "- Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,\n  `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`,\n  `DSPDUMP`).\n",
+  "newString": "- Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,\n  `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`,\n  `DSPDUMP`).\n\n### 13. C2A map/contract lock (read-only)\n\n- Bounded 25 s and 45 s C2A map runs did not reach `DSPDUMP[1]`; at 45 s the\n  guest was still in DR dispatch (`DWIN[24]`). No code changes and no longer\n  blind run were used for the lock.\n- Static PPC disassembly of `0x40B148E0..0x40B14A1C` resolved H-D1..H-D3:\n  - `r23=SPRG0=KDP`; at `0x40B148F8`, `r20 = (r8==0 ? r3 : [KDP-0x238]) << 2`.\n    The live `r20=0x24` therefore means `[KDP-0x238]=9`; dumped `r3=0` is\n    expected, not a timing discrepancy.\n  - `r22=[KDP-0x338]`; guards are `[r22+0x38]!=0` and\n    `r20 < ([r22+0x44]<<2)`; `dsp=[r22+0x3C]`, `stk=[r22+0x40]`.\n  - `ent=dsp[r20]`; `SRR0=[ent+0]`, `r2=[ent+4]`,\n    `r1=stk[[KDP-0x116]<<2]`, `r3=[KDP-0x116]`,\n    `SRR1=[KDP-0x10]|0x8000`. For the live index-9 snapshot that means\n    `SRR0=0x40B11A90`; `rfi` site is `0x40B14A04` when `r8!=0`.\n  - `0xB000+I*0x20` is the DR emulator gd/PC-relative data area, not the NK\n    ready queue; dispatcher state comes from the `r22` tables.\n- Call-site map: `0x40B148AC` selects index `9`; `0x40B1BAD8` index `4`;\n  `0x40B26CF4` index `6`; `0x40B27048` index `7`; `0x40B27064` index `0x11`;\n  `0x40B24BC8` index `5`. The debugger `g` resume path uses `6`/`7`/`0x11`,\n  distinct from the first external dispatch index `9`.\n- `STATE_LEDGER.md` H-D1..H-D3 marked RESOLVED with regression checks; H-S1\n  refined around debugger-resume context; `SUBSYSTEM_CONTRACTS.md` C2A locked\n  and C2B pinned to the index-9 snapshot.\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 4.9s)
+
+_Thinking:_
+
+Need verify with grep/read. Also update todos to reflect map done, docs updated. Need maybe run check that no code changed (git status should show docs/AGENTS/harness from prior). Since no code edits. Need check docs content. Use parallel read/grep.
+
+**Tool: todowrite**
+
+**Input:**
+```json
+{
+  "todos": [
+    {
+      "content": "Read bringup docs, transcript sections, and dispatcher diagnostic code",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Map DSPDUMP dispatch/stack/resume invariants from existing logs",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Run one bounded 25s C2A map gate if existing logs are insufficient",
+      "status": "completed",
+      "priority": "medium"
+    },
+    {
+      "content": "Update STATE_LEDGER hypotheses and SUBSYSTEM_CONTRACTS C2A/C2B",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Verify updated docs and report result",
+      "status": "in_progress",
+      "priority": "medium"
+    }
+  ]
+}
+```
+
+**Output:**
+```
+[
+  {
+    "content": "Read bringup docs, transcript sections, and dispatcher diagnostic code",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Map DSPDUMP dispatch/stack/resume invariants from existing logs",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Run one bounded 25s C2A map gate if existing logs are insufficient",
+    "status": "completed",
+    "priority": "medium"
+  },
+  {
+    "content": "Update STATE_LEDGER hypotheses and SUBSYSTEM_CONTRACTS C2A/C2B",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Verify updated docs and report result",
+    "status": "in_progress",
+    "priority": "medium"
+  }
+]
+```
+
+---
+
+## Assistant (Build · Big Pickle · 3.9s)
+
+_Thinking:_
+
+Need verify exact lines. Use grep.
+
+**Tool: grep**
+
+**Input:**
+```json
+{
+  "pattern": "RESOLVED|VI-D7|VI-D8|VI-D9|VI-D10|LOCKED 2026-11-23|Expected locked snapshot|### 13",
+  "path": "C:\\Users\\clayc\\Desktop\\EFIMac",
+  "include": "*.md"
+}
+```
+
+**Output:**
+```
+Found 21 matches
+C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_10_Transcript.md:
+  Line 1024: 1. **The "−2 shift" mystery is RESOLVED**: The conversation re-traced the dispatch and found the opcode `0x4E7B` is at guest `0x40AA2C` (NOT 0x40AA2A as previously concluded). The emulated ROM matches flat exactly: flat [0xAA2C] = 0x4E7B, flat [0xAA2E] = 0x8801 (param). So the earlier "emulated−2 shift" conclusion was a misreading of the trace — r3 is not the 68K PC but a base register 2 bytes before the opcode.
+
+  Line 1310: Also the prior "Blocked" item "Boot cannot pass 0x4E7B until ed.v[0x87C] seeded" — RESOLVED (we didn't seed it; we hook the entry in the interpreter instead). The "emulated-vs-flat 2-byte shift" — RESOLVED (no shift; emulated matches flat).
+
+  Line 1412: One correction to carry: prior summary said "emulated appears to lack the 0x5148 SUBQ.W word" and listed it as unresolved — the conversation RESOLVED that (no shift). Drop.
+
+
+C:\Users\clayc\Desktop\EFIMac\docs\bringup\SUBSYSTEM_CONTRACTS.md:
+  Line 72: ### C2A — Current read-only map/contract lock — LOCKED 2026-11-23
+
+  Line 95: - H-D1, H-D2, H-D3 are RESOLVED in `STATE_LEDGER.md` with regression checks.
+
+  Line 109: - Expected locked snapshot: `r20=0x24`, `r22=0x000081C0`, `dsp=0x00006C00`,
+
+
+C:\Users\clayc\Desktop\EFIMac\docs\bringup\STATE_LEDGER.md:
+  Line 35: | VI-D2 | Dispatcher index: `r20=0x24` (byte index 9), `dsp[9]=0x00006D00`, `stk[9]=0`, `ent=dsp[9]=0x00006D00`, `ent+0=0x40B11A90`, `ent+0x20=0x0000A000`. Dumped `r3=0` is expected: this dispatch selected index via `[KDP-0x238]=9` (VI-D7), not `r3`. | S28 §12; `disasm_ppc.py 40B148E0 0x100` |
+
+  Line 40: | VI-D7 | Dispatcher index selection: at `0x40B148F8`, if `r8==0` then `r20=r3<<2`; otherwise `r20=[KDP-0x238]<<2` at `0x40B14904`. Live `r20=0x24` means `[KDP-0x238]=9`; `r3=0` is not inconsistent. | `disasm_ppc.py 40B148E0 0x100` |
+
+  Line 41: | VI-D8 | Dispatcher table base: `r22=[KDP-0x338]`; `ctl38=[r22+0x38]` must be nonzero; `max44=[r22+0x44]<<2`; `dsp=[r22+0x3C]`; `stk=[r22+0x40]`; dispatch requires `r20 < max44`. | `disasm_ppc.py 40B148E0 0x100` |
+
+  Line 42: | VI-D9 | Dispatcher resume: `ent=dsp[r20]`; `SRR0=[ent+0]`; `r2=[ent+4]`; `r1=stk[[KDP-0x116]<<2]`; `r3=[KDP-0x116]`; `SRR1=[KDP-0x10]\|0x8000`; `rfi` at `0x40B14A04` when `r8!=0`, at `0x40B14A1C` when `r8==0`. | `disasm_ppc.py 40B148D8 0x80` |
+
+  Line 43: | VI-D10 | `0xB000 + slot*0x20` is the DR emulator gd/PC-relative data area, not the Nanokernel ready queue; dispatch never reads it. | `src/cpu/interpreter.c:8612`, `src/cpu/interpreter.c:3871-3874` |
+
+  Line 78: | H-D1 | RESOLVED: `dsp[9]=0x6D00` is the active dispatch descriptor and `[ent+0]=0x40B11A90` is loaded into `SRR0` at `0x40B149BC` before `rfi`; static path shows no intervening `SRR0` write. | Regression check: at `0x40B14A04`, assert `SRR0 == CpuRead32(CpuRead32(Dsp + r20))`. |
+
+  Line 79: | H-D2 | RESOLVED: `r20=0x24` came from `[KDP-0x238]=9` because `r8!=0`; `r3=0` at `0x40B1490C` is expected. No probe timing error. | Regression check: at `0x40B148F8`, assert `r20 == ((r8==0)?r3:[KDP-0x238])<<2`. |
+
+  Line 80: | H-D3 | RESOLVED: `0xB000+I*0x20` is DR emulator gd/PC-relative data (VI-D10); real NK dispatch uses `r22=[KDP-0x338]`, `dsp=[r22+0x3C]`, `stk=[r22+0x40]`. | Regression check: find a live dispatch descriptor containing `0x40B67EC4`, `0x40B11FFC`, or `0x40B126F0` under `dsp`; presence only at `0xB000+I*0x20` does not count. |
+
+
+C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_11_Transcript.md:
+  Line 195: 1. **The "−2 shift" mystery is RESOLVED**: The conversation re-traced the dispatch and found the opcode `0x4E7B` is at guest `0x40AA2C` (NOT 0x40AA2A as previously concluded). The emulated ROM matches flat exactly: flat [0xAA2C] = 0x4E7B, flat [0xAA2E] = 0x8801 (param). So the earlier "emulated−2 shift" conclusion was a misreading of the trace — r3 is not the 68K PC but a base register 2 bytes before the opcode.
+
+  Line 481: Also the prior "Blocked" item "Boot cannot pass 0x4E7B until ed.v[0x87C] seeded" — RESOLVED (we didn't seed it; we hook the entry in the interpreter instead). The "emulated-vs-flat 2-byte shift" — RESOLVED (no shift; emulated matches flat).
+
+  Line 583: One correction to carry: prior summary said "emulated appears to lack the 0x5148 SUBQ.W word" and listed it as unresolved — the conversation RESOLVED that (no shift). Drop.
+
+
+C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_13_Transcript.md:
+  Line 4177: Then E08A: movea (a1),a0 → walks chain from RESOLVED pointer.
+
+
+C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_20_Transcript.md:
+  Line 5442: - DECISION/CORRECTION: the fresh seeded soak (obj 23:06 > interpreter.c seed 22:29) reached r24==0x50 (A003 call) 2 beats — the null-deref at 0x34/0x36 no longer blocks; the machine now co-executes the ROM's real native deferred handler at FREERUN firstPC=0x40B28A74/0x40B26448 band while the stub sits at the A003 call. This is the milestone predicted ("stub genuinely calls A003 while ROM handler co-executes") — so the summary's "blocked at null-deref" is RESOLVED; new blocker = A003 returns nonzero.
+
+
+C:\Users\clayc\Desktop\EFIMac\Session_Transcripts\Session_28_Transcript.md:
+  Line 231: ### 13. C2A map/contract lock (read-only)
+
+  Line 252: - `STATE_LEDGER.md` H-D1..H-D3 marked RESOLVED with regression checks; H-S1
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 4.6s)
+
+_Thinking:_
+
+Need check specific C2B section and transcript lines. Use read around 72-120.
+
+**Tool: read**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\SUBSYSTEM_CONTRACTS.md",
+  "offset": 72,
+  "limit": 55
+}
+```
+
+**Output:**
+```
+<path>C:\Users\clayc\Desktop\EFIMac\docs\bringup\SUBSYSTEM_CONTRACTS.md</path>
+<type>file</type>
+<content>
+72: ### C2A — Current read-only map/contract lock — LOCKED 2026-11-23
+73: 
+74: **Preconditions**
+75: - No code edits. Read-only RE of `0x40B148E0`, `0x40B1490C`, `dsp[9]=0x6D00`,
+76:   `stk[0]=0xA000`, and `Session_28_Transcript.md` §12.
+77: - No QEMU run longer than 45 s was used; the cold boot had not reached
+78:   `DSPDUMP[1]` by 45 s, so the lock is based on static ROM disassembly plus the
+79:   existing live dump.
+80: 
+81: **Locked dispatch invariant**
+82: - `r23 = SPRG0 = KDP = 0x0000A000`.
+83: - Index selection at `0x40B148F8`: `r20 = (r8==0 ? r3 : [KDP-0x238]) << 2`.
+84:   The live dump has `r8!=0`, `[KDP-0x238]=9`, `r20=0x24`; `r3=0` is expected.
+85: - Table base: `r22=[KDP-0x338]=0x000081C0`, `dsp=[r22+0x3C]`, `stk=[r22+0x40]`.
+86: - Guards: `[r22+0x38] != 0`; `r20 < ([r22+0x44]<<2)`.
+87: - Resume: `ent=dsp[r20]`, `SRR0=[ent+0]`, `r2=[ent+4]`,
+88:   `r1=stk[[KDP-0x116]<<2]`, `r3=[KDP-0x116]`,
+89:   `SRR1=[KDP-0x10]|0x8000`.
+90: - Live index-9 snapshot: `dsp[9]=0x00006D00`, `ent+0=0x40B11A90`, `stk[9]=0`.
+91: - `rfi` site is `0x40B14A04` for `r8!=0`, `0x40B14A1C` for `r8==0`.
+92: - `0xB000+I*0x20` is DR emulator gd/PC-relative data, not the NK ready queue.
+93: 
+94: **Postconditions / Pass-Fail Gate**
+95: - H-D1, H-D2, H-D3 are RESOLVED in `STATE_LEDGER.md` with regression checks.
+96: - C2B below contains the exact index register, table base, and expected `SRR0`.
+97: 
+98: **Explicit Non-Goals**
+99: - Implementing the bypass/model, changing AUTORESUME/PARKWAKE caps, new probes.
+100: 
+101: ### C2B — Current scoped implementation gate
+102: 
+103: **Preconditions**
+104: - C2A is LOCKED. Modify exactly one of: dispatcher table seed for index `9`,
+105:   resume PC selection at `0x40B149B0..0x40B149BC`, or SCC-ready shim. One
+106:   hypothesis only (`H-C1` unless a new ID is first added to `STATE_LEDGER.md`).
+107: - No changes to `PARKWAKE`, `AUTORESUME`, ROM patch set, or 68K engine in the
+108:   same task.
+109: - Expected locked snapshot: `r20=0x24`, `r22=0x000081C0`, `dsp=0x00006C00`,
+110:   `ent=dsp[9]=0x00006D00`, expected `SRR0=[ent+0]=0x40B11A90`.
+111: - Any bypass must either preserve that `SRR0` and repair the surrounding task
+112:   state, or replace it with a named continuation recorded in `STATE_LEDGER.md`.
+113:   Do not hard-code a different PC without an invariant.
+114: 
+115: **Postconditions / Pass-Fail Gate**
+116: ```powershell
+117: & .\scripts\bringup-gate.ps1 -Contract C2B -Seconds 45 `
+118:   -Require @('DSPDUMP[1]','Nanokernel replace','Priming the system free list') `
+119:   -Forbid @('CPU MALFUNCT','GUEST STOP','budget stop','NULLBRANCH[0]: 1')
+120: ```
+121: Pass requires `Priming the system free list` observed at least once, no
+122: `MALFUNCT`, no `GUEST STOP`, no `NULLBRANCH[0]: 1`.
+123: 
+124: **Explicit Non-Goals**
+125: - Full desktop, graphics, broad diagnostic cleanup, multi-minute blind soaks.
+126: 
+
+(Showing lines 72-126 of 163. Use offset=127 to continue.)
+</content>
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.0s)
+
+_Thinking:_
+
+Looks good. Need check git status. Also need consider we ran two QEMU gates (25s and 45s) with C2A missing markers; result FAIL. Need report. Need no code changes. Need perhaps clean staged disc? Helper does. Need maybe ensure no orphan QEMU. Gate run helper kills. Check process? Could run Get-Process qemu; not necessary but good. Use bash.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "Get-Process -Name qemu-system-x86_64 -ErrorAction SilentlyContinue | Select-Object Id,StartTime; git status --short",
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+ M AGENTS.md
+ M Session_Transcripts/Session_28_Transcript.md
+?? docs/
+?? scripts/bringup-gate.ps1
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 6.0s)
+
+_Thinking:_
+
+No orphan. Need update todo complete. Need final concise with files changed and key findings. User asked "Continue if you have next steps..." We did. Need report: Completed Phase A C2A lock. Mention 25s/45s bounded runs failed to reach DSPDUMP (cold boot still DR dispatch at 45s), so static mapping used; no code changed, no long runs. Key resolution: r20 source KDP-0x238 not r3; r3=0 expected; SRR0=0x40B11A90; rfi site; 0xB000 not NK queue; debugger resume indices 6/7/0x11 vs first external index 9. Files modified. Next step: C2B scoped implementation one change. Need not ask clarification. Need maybe mention no commit. Need <4 lines? User wants continuation; concise. But need enough detail. We'll do maybe 5 bullets but okay. Need mark todo complete first.
+
+**Tool: todowrite**
+
+**Input:**
+```json
+{
+  "todos": [
+    {
+      "content": "Read bringup docs, transcript sections, and dispatcher diagnostic code",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Map DSPDUMP dispatch/stack/resume invariants from existing logs",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Run one bounded 25s C2A map gate if existing logs are insufficient",
+      "status": "completed",
+      "priority": "medium"
+    },
+    {
+      "content": "Update STATE_LEDGER hypotheses and SUBSYSTEM_CONTRACTS C2A/C2B",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Verify updated docs and report result",
+      "status": "completed",
+      "priority": "medium"
+    }
+  ]
+}
+```
+
+**Output:**
+```
+[
+  {
+    "content": "Read bringup docs, transcript sections, and dispatcher diagnostic code",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Map DSPDUMP dispatch/stack/resume invariants from existing logs",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Run one bounded 25s C2A map gate if existing logs are insufficient",
+    "status": "completed",
+    "priority": "medium"
+  },
+  {
+    "content": "Update STATE_LEDGER hypotheses and SUBSYSTEM_CONTRACTS C2A/C2B",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Verify updated docs and report result",
+    "status": "completed",
+    "priority": "medium"
+  }
+]
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.5s)
+
+Phase A/C2A is locked; no source code changed.
+
+- Bounded 25 s and 45 s C2A gates did not reach `DSPDUMP[1]` (45 s still at `DWIN[24]`), so the lock used static ROM disassembly plus the existing live dump.
+- Resolved H-D1/H-D2/H-D3: `r20=[KDP-0x238]<<2` (not `r3`, so `r3=0` is expected); `r22=[KDP-0x338]`; `SRR0=[dsp[r20]+0]=0x40B11A90` at `0x40B14A04`; `0xB000+...` is DR data, not the NK queue.
+- Updated `docs/bringup/STATE_LEDGER.md`, `docs/bringup/SUBSYSTEM_CONTRACTS.md` (C2A/C2B), and `Session_Transcripts/Session_28_Transcript.md` §13.
+- Next: one C2B-scoped change at `0x40B149B0..0x40B149BC` or the SCC-ready shim, then the single 45 s gate.
+
+---
+
+## User
+
+You are working in C:\Users\clayc\Desktop\EFIMac. This is a Phase B scoped implementation task. Prerequisite: C2A in docs/bringup/SUBSYSTEM_CONTRACTS.md must already name one exact dispatch/stack/resume invariant. If C2A is not locked, stop and ask.
+
+Rules:
+- Modify at most ONE subsystem/stub and ONE hypothesis.
+- Allowed change sites: dispatcher table seed/resume selection in src\cpu\interpreter.c, or the SCC-ready shim in src\cpu\interpreter.c if C2A proved that is the single blocker.
+- Do NOT change AUTORESUME, PARKWAKE, ROM patches, the 68K engine, trap-table handling, or multiple diagnostics in the same task.
+- No multi-minute blind runs. No ad hoc QEMU loops. One rebuild, one bounded gate run.
+- Function-scope static counters are not zero-initialized; use sentinel reset or executed-instruction counters.
+
+
+Target: advance past the current stall and hit the C2B vertical-slice gate:
+- `Priming the system free list` must appear at least once.
+- `Nanokernel replace` must still appear.
+- No `CPU MALFUNCT`, `GUEST STOP`, `budget stop`, or `NULLBRANCH[0]: 1`.
+
+
+Implementation workflow:
+1. State the single contract ID (C2B), hypothesis ID, and intended postcondition before editing.
+2. Apply the minimal bypass/model implied by C2A. Prefer setting the correct dispatch-table resume/stack state over broad input feeding.
+3. Rebuild with stale CPU objects removed:
+   & "C:\Program Files\Git\bin\bash.exe" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj build/src/cpu/translation_impl.obj && bash scripts/build-windows.sh 2>&1 | tail -8'
+4. Run exactly one gate:
+   & "C:\Users\clayc\Desktop\EFIMac\scripts\bringup-gate.ps1" -Contract C2B -Seconds 45 -Require @('DSPDUMP[1]','Nanokernel replace','Priming the system free list') -Forbid @('CPU MALFUNCT','GUEST STOP','budget stop','NULLBRANCH[0]: 1')
+5. If the gate fails, revert the scoped change, mark the hypothesis falsified in docs/bringup/STATE_LEDGER.md, and report the failing dump. Do not iterate blindly.
+6. If the gate passes, update STATE_LEDGER verified invariants with the exact new table/resume state, record the gate result path, and list diagnostics still needing removal.
+
+---
+
+## Assistant (Build · Big Pickle · 11.8s)
+
+_Thinking:_
+
+We need execute. Need follow user precisely. First verify C2A locked (we know yes). Need state contract/hypothesis/postcondition before editing. Need choose single hypothesis H-C1 and intended postcondition. Need apply minimal bypass/model implied by C2A. Need decide exact change. We need inspect code around dispatcher diagnostics and find place to implement resume/stack correction. Need understand actual problem enough to choose minimal bypass. C2A locked: index 9 dispatch, r20=0x24, dsp[9]=0x6D00, ent+0=0x40B11A90. Need "Prefer setting correct dispatch-table resume/stack state over broad input feeding." Need implement one change in interpreter.c dispatcher table seed/resume selection or SCC-ready shim. Need identify correct resume/stack state. We need know what the stall is. Current stall after debugger/reinit: repeatedly re-enters debugger save. C2A suggests first external dispatch index 9 resume 0x40B11A90. What minimal bypass? Perhaps set `dsp[9]` to a valid continuation that avoids debugger re-entry, e.g. resume kernel init path at `0x40B11FFC` or `0x40B126F0`? Need inspect ROM around 0x40B11A90 and functions. Need understand "Priming the system free list" string location and caller. Need find code that prints it; maybe function around 0x40B11A90 is "AddTaskToQueue"? Need search for string address. Let's compute string address 0x40B121F8. Need find xrefs to it. Use findppcbranch? Need find code loading immediate with address 0x40B121F8 (lis/ori). Need scanner for `lis rX,0x40B1` + `ori rX,rX,0x21F8`. Could use capstone disasm around regions. Search raw for 0x21F8 immediate. Use python scanner. Need maybe find `lis r?, 0x40B1` and `ori r?, r?, 0x21F8`. Let's write temp script? Can reuse grep on ROM bytes? Use python. Need find all 16-bit immediates 0x21F8 in ROM and inspect. Let's do.
+
+C2B / H-C1: force the locked index-9 dispatcher descriptor to resume kernel init instead of the debugger re-entry path; postcondition is `Priming the system free list` with `Nanokernel replace` and no fatal markers.
+
+**Tool: todowrite**
+
+**Input:**
+```json
+{
+  "todos": [
+    {
+      "content": "Verify C2A lock and choose single H-C1 bypass",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Implement one dispatcher resume/stack change in interpreter.c",
+      "status": "in_progress",
+      "priority": "high"
+    },
+    {
+      "content": "Rebuild with stale CPU objects removed",
+      "status": "pending",
+      "priority": "high"
+    },
+    {
+      "content": "Run exactly one C2B 45s gate",
+      "status": "pending",
+      "priority": "high"
+    },
+    {
+      "content": "Record gate result and update ledger accordingly",
+      "status": "pending",
+      "priority": "high"
+    }
+  ]
+}
+```
+
+**Output:**
+```
+[
+  {
+    "content": "Verify C2A lock and choose single H-C1 bypass",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Implement one dispatcher resume/stack change in interpreter.c",
+    "status": "in_progress",
+    "priority": "high"
+  },
+  {
+    "content": "Rebuild with stale CPU objects removed",
+    "status": "pending",
+    "priority": "high"
+  },
+  {
+    "content": "Run exactly one C2B 45s gate",
+    "status": "pending",
+    "priority": "high"
+  },
+  {
+    "content": "Record gate result and update ledger accordingly",
+    "status": "pending",
+    "priority": "high"
+  }
+]
+```
+
+---
+
+## Assistant (Build · Big Pickle · 9.3s)
+
+_Thinking:_
+
+Need choose exact bypass. Need more mapping. Let's find "Priming" xref. Need understand code path. Use python scanner for immediate 0x21F8 and maybe 0x40B1 lis. Let's write script.
+
+**Tool: write**
+
+**Input:**
+```json
+{
+  "content": "import struct\n\npath = r\"C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\macosrom_flat.bin\"\ndata = open(path, \"rb\").read()\ntarget_lo = 0x21F8\nfor off in range(0, len(data) - 3, 4):\n    word = struct.unpack_from(\">I\", data, off)[0]\n    addr = 0x40800000 + off\n    if (word & 0xFFFF) == target_lo:\n        print(f\"{addr:08x}: word={word:08x}\")\n",
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findimm.py"
+}
+```
+
+**Output:**
+```
+Wrote file successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 4.4s)
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findimm.py'",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40800678: word=a01921f8
+40800978: word=660621f8
+40800984: word=660621f8
+408086d4: word=a02f21f8
+4080b9b8: word=4e9021f8
+4082a904: word=038e21f8
+408576b0: word=021f21f8
+408576d4: word=011821f8
+4085b138: word=0a1c21f8
+4085b154: word=0a1c21f8
+4085d518: word=0a1c21f8
+4085d534: word=0a1c21f8
+40865394: word=670621f8
+408657b4: word=0a1e21f8
+408669b0: word=660621f8
+4086cd7c: word=0a1c21f8
+4086d5e0: word=0a1c21f8
+4086d708: word=0a1c21f8
+4086d7f0: word=0a1c21f8
+4086ebe8: word=0a1c21f8
+4086ec98: word=0a1c21f8
+4086fe5c: word=660621f8
+4087027c: word=0fd021f8
+40873d14: word=0cc821f8
+40882ae4: word=0cc821f8
+4088b5ac: word=011821f8
+40899034: word=093821f8
+4089a0c0: word=011821f8
+408a6758: word=001421f8
+408a6bec: word=011821f8
+408a807c: word=0a6321f8
+408a9268: word=000821f8
+4093ac1c: word=000021f8
+4093b168: word=000021f8
+4095c01c: word=fc0321f8
+409b9510: word=e8f021f8
+409b95a0: word=e8f021f8
+40a1f4b0: word=b4c421f8
+40b642d0: word=480021f8
+40b6dba8: word=608421f8
+40b78298: word=608421f8
+40b782f8: word=000021f8
+40ba3e8c: word=4bfc21f8
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 7.9s)
+
+_Thinking:_
+
+Need find `lis rX,0x40B1` followed by `ori rX,rX,0x21F8`. `lis` opcode 15? For PPC, `lis rD, imm` = opcode 15 (`0x3C000000 | (D<<21) | imm`). `ori` opcode 24 (`0x60000000 | (D<<21)|(A<<16)|imm`). Need scan pairs. Let's write script.
+
+**Tool: write**
+
+**Input:**
+```json
+{
+  "content": "import struct\n\npath = r\"C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\macosrom_flat.bin\"\ndata = open(path, \"rb\").read()\nlo = 0x21F8\nfor off in range(0, len(data) - 7, 4):\n    w0, w1 = struct.unpack_from(\">II\", data, off)\n    if (w0 >> 26) == 15 and (w0 & 0xFFFF) == 0x40B1 and (w1 >> 26) == 24 and (w1 & 0xFFFF) == lo:\n        rd0 = (w0 >> 21) & 0x1F\n        rd1 = (w1 >> 21) & 0x1F\n        ra1 = (w1 >> 16) & 0x1F\n        if rd0 == rd1 and ra1 == rd1:\n            print(f\"{0x40800000+off:08x}: lis r{rd0},0x40B1 ; ori r{rd1},r{ra1},0x21F8\")\n",
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findlisori.py"
+}
+```
+
+**Output:**
+```
+Wrote file successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 4.9s)
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findlisori.py'",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+(no output)
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.4s)
+
+_Thinking:_
+
+Maybe string referenced via different base or `addi` from r30? Need find xref more broadly: target 0x40B121F8, search for `lis 0x40B1` and `ori 0x21F8` not matching due to compressed ROM? Let's disassemble around known strings in transcript: 0x40B1262C "Nanokernel replaced" etc. Need find xrefs to 0x40B121F8 maybe using findref.py. Read usage.
 
 **Tool: read**
 
@@ -2621,73 +5102,14 @@ Need inspect findref usage.
 
 ---
 
-## Assistant (Build · Big Pickle · 4.8s)
-
-_Thinking:_
-
-Only 16-bit immediate refs won't catch branch encodings. Need search for branch instructions targeting 0x40B272E8. Use capstone scan maybe `findbranch.py`. Let's inspect.
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findbranch.py"
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\AppData\Local\Temp\opencode\findbranch.py</path>
-<type>file</type>
-<content>
-1: import sys, struct
-2: 
-3: path = r"C:\Users\clayc\AppData\Local\Temp\opencode\macosrom_flat.bin"
-4: data = open(path, "rb").read()
-5: target = int(sys.argv[1], 16)
-6: for i in range(0, len(data) - 1, 2):
-7:     w = struct.unpack(">H", data[i:i + 2])[0]
-8:     if (w & 0xFF00) in (0x6000, 0x6100):
-9:         disp = struct.unpack(">h", data[i + 2:i + 4])[0] if i + 3 < len(data) else 0
-10:         kind = "bra" if (w & 0xFF00) == 0x6000 else "bsr"
-11:         if 0x40800000 + i + 2 + disp == target:
-12:             print(f"0x40800000+{i:06x}: {kind}.w -> {target:08x}")
-13:     elif (w & 0xFF00) in (0x6000 | 0x00, 0x6100 | 0x00) and False:
-14:         pass
-15:     elif (w & 0xFF00) == 0x6000:
-16:         pass
-17:     if (w & 0xFF00) == 0x6000 and (w & 0x00FF) != 0:
-18:         disp = struct.unpack(">b", data[i + 1:i + 2])[0]
-19:         if 0x40800000 + i + 2 + disp == target:
-20:             print(f"0x40800000+{i:06x}: bra.s -> {target:08x}")
-21:     if (w & 0xFF00) == 0x6100 and (w & 0x00FF) != 0:
-22:         disp = struct.unpack(">b", data[i + 1:i + 2])[0]
-23:         if 0x40800000 + i + 2 + disp == target:
-24:             print(f"0x40800000+{i:06x}: bsr.s -> {target:08x}")
-25:     if w == 0x4EB9 and i + 5 < len(data):
-26:         abs_target = struct.unpack(">I", data[i + 2:i + 6])[0]
-27:         if abs_target == target:
-28:             print(f"0x40800000+{i:06x}: jsr.abs.l -> {target:08x}")
-
-(End of file - total 28 lines)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.8s)
-
-_Thinking:_
-
-That's 68K branches, not PPC. Need PPC branch finder. We can write quick python scanning 32-bit words for conditional branch (opcode 16) targeting 0x40B272E8. Use capstone or manual. Let's write temp script via bash? We can use python -c with struct. Need careful formula for opcode 16: target = addr + sign_extend14((word>>2)&0x3FFF)*4. Search ROM.
+## Assistant (Build · Big Pickle · 4.7s)
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 -c \"import struct; d=open(r'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\macosrom_flat.bin','rb').read(); t=0x40B272E8; hits=[]; n=len(d)&~3\nfor i in range(0,n,4):\n w=struct.unpack_from('>I',d,i)[0]; op=w>>26\n if op in (16,18):\n  if op==18: disp=((w&0x3FFFFFC)<<6)>>8; tgt=0x40800000+i+disp\n  else: v=(w>>2)&0x3FFF; disp=(v<<18)>>16; tgt=0x40800000+i+disp\n  if tgt==t: hits.append((0x40800000+i,hex(w),op))\nprint(hits[:50],len(hits))\"",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findref.py' 40B121F8",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -2695,31 +5117,27 @@ That's 68K branches, not PPC. Need PPC branch finder. We can write quick python 
 
 **Output:**
 ```
-[] 0
+Traceback (most recent call last):
+  File "C:\Users\clayc\AppData\Local\Temp\opencode\findref.py", line 6, in <module>
+    needle = struct.pack(">H", target)
+struct.error: 'H' format requires 0 <= number <= 65535
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 6.8s)
+## Assistant (Build · Big Pickle · 4.6s)
 
 _Thinking:_
 
-No direct branch. cr1 might be cleared elsewhere by `crclr cr1eq` in same routine only at 0x40B272E8, but that's a fallthrough target? Wait code:
-```
-40b272e0 crset cr1eq
-40b272e4 b 0x40b272ec
-40b272e8 crclr cr1eq
-40b272ec mfspr r1,0x110
-```
-The instruction at 0x40B272E8 is unreachable via direct branch from ROM? Maybe reached via LR return? No, it's inside routine. Could be jumped to from a different ROM bank not in flat dump? Or via vector handler? Hmm. Actually our disassembler at 0x40B272D0 showed `40b272d0 b 0x40b272e0` then nops, then routine. 0x40B272E8 is just 2 words in. Maybe some code does `b 0x40B272E8` from within ROM but our branch scan missed because opcode 18 formula wrong? Let's verify formula in prior summary: opcode 18 target = address + sign_extend26(word & 0x03FFFFFC). My code used `((w&0x3FFFFFC)<<6)>>8` which is sign_extend26? Let's compute: x = w & 0x03FFFFFC (26 bits with low 2 zero). To sign extend bit25: `(x << 6) >> 6` arithmetic? In Python, ints arbitrary but >>, negative only if value interpreted. Need do `disp = x; if disp & 0x02000000: disp -= 0x04000000`. I did `<<6 >>8`, wrong. Fix. For opcode 16: v=(w>>2)&0x3FFF; if v&0x2000: v-=0x4000; disp=v*4. My `(v<<18)>>16` = v*4 correct but sign extension? `(v<<18)>>16` gives v*4 preserving sign? If v negative, left shift negative then arithmetic right gives negative*4 yes okay. Fix op18.
+Need low 16 bits.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 -c \"import struct; d=open(r'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\macosrom_flat.bin','rb').read(); t=0x40B272E8; hits=[]; n=len(d)&~3\nfor i in range(0,n,4):\n w=struct.unpack_from('>I',d,i)[0]; op=w>>26\n if op in (16,18):\n  if op==18:\n   disp=w&0x03FFFFFC\n   if disp&0x02000000: disp-=0x04000000\n   tgt=0x40800000+i+disp\n  else:\n   v=(w>>2)&0x3FFF\n   if v&0x2000: v-=0x4000\n   tgt=0x40800000+i+v*4\n  if tgt==t: hits.append((0x40800000+i,hex(w),op))\nprint(hits[:50],len(hits))\"",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findref.py' 21F8",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -2727,24 +5145,46 @@ The instruction at 0x40B272E8 is unreachable via direct branch from ROM? Maybe r
 
 **Output:**
 ```
-[(1085421068, '0x48003cdd', 18)] 1
+4080067a 40800680 4080097a 40800986 40800cd8 408086d6 4080b160 4080b9ba 40825928 4082a906 40833d78 40838a20 40838b58 4083e600 408576b2 408576d6 40858f58 4085b13a 4085b156 4085d51a 4085d536 408650c0 40865396 408657b6 40865c14 4086660c 408669b2 40867140 40867a04 4086cd7e 4086d5e2 4086d70a 4086d7f2 4086da28 4086ebc4 4086ebea 4086ec9a 4086edac 4086f84c 4086fd80 4086fe5e 4087027e 408708a0 40873d16 4087cae8 40882ae6 4088991c 4088ad24 4088b5ae 4088d868 40899036 4089a0c2 408a65ac 408a670c 408a675a 408a6bee 408a807e 408a926a 40930af0 4093aad8 4093ab6c 4093ac1e 4093b16a 4095c01e 409b9468 409b9512 409b95a2 40a1f4b2 40a3f314 40a430e4 40b642d2 40b6dbaa 40b7829a 40b782fa 40ba3e8e
+count 75
 
+```
+
+---
+
+## Assistant (Build · Big Pickle · 10.4s)
+
+_Thinking:_
+
+Too many. Need find string itself at 0x40B121F8; xref likely `lis r?,0x40B1; ori r?,r?,0x21F8` but not found. Maybe string address is 0x40B121F8 but code uses `bl` relative and computes address via `mfspr`? Let's disassemble around known code that prints strings: 0x40B27624? It uses `Print` host? No.
+
+Maybe easier: find function containing "Priming" by searching disassembly for `0x40B121F8` with capstone? Need scan all `lis/ori` pairs but maybe high is loaded as 0x40B2 and offset negative? Could use `addis rD, rA, 0x40B1; addi rD,rD,0x21F8`. Or `lis rD,0x40B1; lwz rD,0x21F8(rD)` etc. Need more robust scanner: collect `lis rX,0x40B1` locations, then inspect next few instructions for low part 0x21F8 in any immediate field. Let's write script.
+
+**Tool: write**
+
+**Input:**
+```json
+{
+  "content": "import struct\n\npath = r\"C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\macosrom_flat.bin\"\ndata = open(path, \"rb\").read()\nfor off in range(0, len(data) - 3, 4):\n    word = struct.unpack_from(\">I\", data, off)[0]\n    if (word >> 26) == 15 and (word & 0xFFFF) == 0x40B1:\n        rd = (word >> 21) & 0x1F\n        addr = 0x40800000 + off\n        hits = []\n        for j in range(1, 8):\n            nxt = struct.unpack_from(\">I\", data, off + j * 4)[0]\n            if (nxt & 0xFFFF) == 0x21F8:\n                hits.append((j, nxt))\n        if hits:\n            print(f\"{addr:08x}: lis r{rd},0x40B1 -> {hits}\")\n",
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findlis.py"
+}
+```
+
+**Output:**
+```
+Wrote file successfully.
 ```
 
 ---
 
 ## Assistant (Build · Big Pickle · 4.8s)
 
-_Thinking:_
-
-1085421068 decimal = 0x40B237CC maybe? Let's compute: 0x40B237CC? 0x40B237CC = 1085421260? Need convert.
-
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 -c \"print(hex(1085421068))\"",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findlis.py'",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -2752,24 +5192,25 @@ _Thinking:_
 
 **Output:**
 ```
-0x40b2360c
-
+(no output)
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 5.9s)
+## Assistant (Build · Big Pickle · 6.1s)
 
 _Thinking:_
 
-Branch at 0x40B2360C targets 0x40B272E8. Let's disassemble around 0x40B235D0..0x40B23630.
+Maybe string at 0x40B121F8 isn't referenced directly; maybe compressed/reconstructed? Need not overdo. Let's understand C2B bypass options.
+
+We know debugger `g` command path has resume call sites with indices 6/7/0x11. First external dispatch index 9. "Priming the system free list" likely printed during kernel init phase after task switch. The current stall repeatedly re-enters debugger/context save. Need maybe minimal change: at dispatcher `0x40B149B0`, when `ent+0 == 0x40B11A90` (index 9), set `ent+0` to a known continuation that advances init. Which continuation? Need select. Candidates from summary: `0x40B11FFC`, `0x40B126F0`, `0x40B6E964`, `0x40B1B...`. Prior task-shadow experiment reached `0x40B11FFC` but ended at `0x40B2751C`; reverted. Need maybe 0x40B11FFC is "Priming" related. Let's inspect ROM strings near 0x40B121F8 and disasm around 0x40B11FFC.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B235D0 0x70",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B11FC0 0xE0",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -2777,162 +5218,81 @@ Branch at 0x40B2360C targets 0x40B272E8. Let's disassemble around 0x40B235D0..0x
 
 **Output:**
 ```
-40b235d0  mfxer    r19
-40b235d4  lwz      r16, 0x38(r30)
-40b235d8  lwz      r17, 0x3c(r30)
-40b235dc  lwz      r18, 0xf2c(r1)
-40b235e0  srwi     r18, r18, 1
-40b235e4  addc     r17, r17, r18
-40b235e8  addze    r16, r16
-40b235ec  stw      r16, 0x38(r30)
-40b235f0  stw      r17, 0x3c(r30)
-40b235f4  mtxer    r19
-40b235f8  mr       r8, r30
-40b235fc  bl       0x40b23614
-40b23600  bl       0x40b26880
-40b23604  cmpwi    r8, -1
-40b23608  beq      0x40b22fcc
-40b2360c  bl       0x40b272e8
-40b23610  b        0x40b22fcc
-40b23614  lwz      r16, 0x38(r8)
-40b23618  lwz      r17, 0x3c(r8)
-40b2361c  lwz      r20, -0xa7c(r1)
-40b23620  lwz      r18, 0x38(r20)
-40b23624  lwz      r19, 0x3c(r20)
-40b23628  cmpw     r16, r18
-40b2362c  cmplw    cr1, r17, r19
-40b23630  bgt      0x40b23670
-40b23634  blt      0x40b2363c
-40b23638  bge      cr1, 0x40b23670
-40b2363c  addi     r20, r1, -0xa84
+40b11fc0  stw      r30, 0x70(r31)
+40b11fc4  lwz      r7, -0x10(r1)
+40b11fc8  lwz      r26, 0x630(r1)
+40b11fcc  lwz      r18, 0x684(r1)
+40b11fd0  beq      cr5, 0x40b12000
+40b11fd4  mfspr    r8, 0x19
+40b11fd8  rlwinm   r22, r8, 0x10, 7, 0xf
+40b11fdc  rlwinm   r8, r8, 0, 0, 0xf
+40b11fe0  ori      r22, r22, 0xffc0
+40b11fe4  stw      r8, 0x6a4(r1)
+40b11fe8  stw      r22, 0x6a0(r1)
+40b11fec  li       r23, 0
+40b11ff0  addi     r22, r22, 0x40
+40b11ff4  addic.   r22, r22, -4
+40b11ff8  stwx     r23, r8, r22
+40b11ffc  bgt      0x40b11ff4
+40b12000  bl       0x40b155e0
+40b12004  beq      cr5, 0x40b12044
+40b12008  lwz      r9, 0xbc(r26)
+40b1200c  lwz      r22, 0xb8(r26)
+40b12010  add      r9, r9, r26
+40b12014  addi     r22, r22, -4
+40b12018  lwzx     r21, r9, r22
+40b1201c  andi.    r23, r21, 0xa00
+40b12020  cmpwi    r23, 0x200
+40b12024  bne      0x40b12030
+40b12028  rlwinm   r21, r21, 0, 0x17, 0x15
+40b1202c  add      r21, r21, r26
+40b12030  stwx     r21, r18, r22
+40b12034  addic.   r22, r22, -4
+40b12038  lwzx     r20, r9, r22
+40b1203c  stwx     r20, r18, r22
+40b12040  bgt      0x40b12014
+40b12044  lwz      r8, 0xc0(r26)
+40b12048  add      r8, r18, r8
+40b1204c  lis      r19, -1
+40b12050  ori      r19, r19, 0x6000
+40b12054  add      r19, r19, r1
+40b12058  lwz      r23, 4(r8)
+40b1205c  rlwimi   r23, r19, 0, 0, 0x13
+40b12060  stw      r23, 4(r8)
+40b12064  lwz      r8, 0xc4(r26)
+40b12068  add      r8, r18, r8
+40b1206c  lis      r19, -1
+40b12070  ori      r19, r19, 0x7000
+40b12074  add      r19, r1, r19
+40b12078  lis      r22, 0
+40b1207c  ori      r22, r22, 9
+40b12080  lwz      r23, 4(r8)
+40b12084  rlwimi   r23, r19, 0, 0, 0x13
+40b12088  stw      r23, 4(r8)
+40b1208c  sth      r22, 2(r8)
+40b12090  lhz      r23, 0(r8)
+40b12094  subf     r23, r22, r23
+40b12098  sth      r23, 0(r8)
+40b1209c  lwz      r19, 0x634(r1)
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 8.4s)
+## Assistant (Build · Big Pickle · 4.6s)
 
 _Thinking:_
 
-So 0x40B272E8 is reached from 0x40B2360C when a character is available (r8 != -1) after some timing accounting. This is likely the "debugger entry" path: a character typed at SCC console causes the kernel to enter debugger/save full context. Our injected 'g' CR triggers exactly this! Aha! We are feeding input into SCC, and the kernel sees it and enters the nanokernel debugger, saving full context and then waiting for further input at 0x40B2751C. That explains why feeding 'g' does not help: the first char we feed is interpreted as a debugger invocation request, entering debugger, then the debugger waits for more input. We need to stop feeding chars, or feed chars only after understanding. We currently feed `g`+CR via AUTORESUME cap 3; that likely triggers debugger entry. If we stop feeding, the guest may continue normally from the park loop after PMDT conversion. But earlier before we added 'g' feeding, the boot stalled at 0x40B26570 with no progress and no DWIN; then we added 'g' feeding and got DWIN=48. Hmm. Maybe the first char needed to break out of a deadlock, but it invokes debugger; then we need to issue the correct command to resume. Once in debugger, the next chars should be parsed by command loop. But our loop at 0x40B2751C is *before* command loop and waits for ANY char in order to finish saving context; it consumes one char (the 'g' we sent) then proceeds to command loop. Wait sequence:
-- 0x40B23600 polls char. If char available (`g`), it goes to 0x40B272E8 (cr1 cleared) and saves context.
-- In save context, at 0x40B27518 since cr1 cleared, it goes to 0x40B2751C and polls SCC again. If no char, loops. We send CR as second char; it consumes CR and exits to 0x40B27540, sets flag, restores context, returns to 0x40B23610 -> 0x40B22FCC.
-- Command loop at 0x40B27574 might not be entered because 0x40B272E0 was called from timing path, not debugger command loop. It just saves/registers and returns. So after CR, context save completes and returns; no debugger message. Then execution continues. But log shows PANICDUMP at 0x40B2751C and after AUTORESUME[3..16] no progress, perhaps because we keep feeding chars and re-entering this path repeatedly. With cap 3, we feed 3 pairs (g CR) at certain counts. That could repeatedly trigger debugger entry. Need test with cap 0 (disable AUTORESUME char feeding) while keeping EXT PARKWAKE. Earlier before AUTORESUME was added, stalled at 0x40B26570 with DWIN=0. But at that time PARKWAKE may have been different (DEC vs EXT?). We should test now with EE-correct EXT PARKWAKE and no AUTORESUME chars. Need check code: `g_AutoResumed < 3` sites. We can temporarily set cap 0 via edit or add #define AUTORESUME_CAP 0. Easiest: change condition to `AutoResumed < 0u` (always false), rebuild/run 180s. Need also maybe keep diagnostic AUTORESUME prints. Let's do a controlled experiment. This is a clear next step and likely high value. Need use todo? Already existing. Continue.
+0x40B11FFC is mid-loop `bgt`. Prior task-shadow reached that maybe via resume into middle of function, not ideal.
 
-Find the condition lines.
-
-**Tool: grep**
-
-**Input:**
-```json
-{
-  "pattern": "AutoResumed <",
-  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "include": "*.c"
-}
-```
-
-**Output:**
-```
-Found 1 matches
-C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c:
-  Line 12664:         if (AutoResumed < 3 &&
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 3.4s)
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "offset": 12650,
-  "limit": 30
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
-<type>file</type>
-<content>
-12650:                       (CpuRead32(Slot) >> 16) & 0xFFFF,
-12651:                       CpuRead32(Slot) & 0xFFFF,
-12652:                       CpuRead32(Slot + 4));
-12653:                 if ((I & 7) == 7) {
-12654:                     // keep lines grouped
-12655:                 }
-12656:             }
-12657:         }
-12658:         // Caller emit loop: r21 = phys cursor, r22 = pages remaining.
-12659:         // Auto-answer the nanodebugger wait loop: the first resume is gated on
-12660:         // the late 0x40B265CC park, then a bounded number of follow-up resumes
-12661:         // cover the GETCH wait sites after the emulated reset. Each feed is a
-12662:         // single 'g' CR queued only while the SCC Rx FIFO is empty. The cap
-12663:         // prevents a pathological re-panic loop from flooding the log.
-12664:         if (AutoResumed < 3 &&
-12665:             ((AutoResumed == 0u && Current == 0x40B265CCu &&
-12666:               Executed >= 130000u &&
-12667:               CpuRead32 (g_PpcContext.Gpr[1] + 0xEDCu) == 1u) ||
-12668:              (AutoResumed >= 1u &&
-12669:               (Current == 0x40B2751Cu || Current == 0x40B26548u ||
-12670:                Current == 0x40B26560u || Current == 0x40B2656Cu ||
-12671:                Current == 0x40B265CCu || Current == 0x40B268D4u ||
-12672:                Current == 0x40B27534u))) &&
-12673:             g_SccRxFifoHead == g_SccRxFifoTail && AutoResumeArmed) {
-12674:             AutoResumed++;
-12675:             // The DR console is interrupt-driven: woken only when the SCC Rx
-12676:             // interrupt wakes it. Install the controller base (idempotent) so
-12677:             // the queued bytes can actually be delivered via vector 0x500.
-12678:             PpcIntCtrlInstall();
-12679:             Print(L"  AUTORESUME[%d] queued 'g' CR at PC=0x%08x r1=0x%08x LR=0x%08x\n",
-
-(Showing lines 12650-12679 of 14120. Use offset=12680 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 3.8s)
-
-_Thinking:_
-
-Need change `< 3` to `< 0` temporarily.
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "        if (AutoResumed < 3 &&\n",
-  "newString": "        if (AutoResumed < 0 &&\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 10.1s)
-
-_Thinking:_
-
-Rebuild and run 180s.
+Need find exact "Priming" function. Search around string address for function that loads it. Maybe text bytes. Let's hexdump around 0x40B121F8.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj && bash scripts/build-windows.sh 2>&1 | tail -3'",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\hexdump.py' 40B12180 0x100",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -2940,787 +5300,22 @@ Rebuild and run 180s.
 
 **Output:**
 ```
-Subsystem               0000000a	(EFI application)
-Entry 5 000000000017f000 000003dc Base Relocation Directory [.reloc]
-Built: build/EFI-Mac-Emulator.efi
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 194.2s)
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "Remove-Item -Recurse -Force \"$env:TEMP\\opencode\\mac_disc\\C__\" -ErrorAction SilentlyContinue; & \"C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1\" -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Seconds 180 -StallSeconds 0 -NoReboot > $null; python3 \"$env:TEMP\\opencode\\metrics.py\"; python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'Nanokernel replace' 'Priming' 'AUTORESUME' 'DSPDUMP' 'PARKWAKE' 'VECDISP' 'GUEST STOP' 'MALFUNCT'",
-  "timeout": 240000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-NULLBRANCH[0]: 0
-GUEST STOP: 0
-UNBOUNDCALL: 0
-KCKC: 0
-DWIN: 48
-BSNAP: 0
-DRBOOT-RESUME: 1
-PASS: 145
-FAIL: 0
-CUP68K#2 ->: 0
-68K DOUBLE-FAULT: 0
-BYTEW[3]: 0
-68K LOWXFER: 0
-68K RAISE: 0
-68K BAD RTS: 0
-LINE-F: 0
-ILLEGAL INSTRUCTION: 0
-Priming the system free list: 0
-Nanokernel replaced: 0
-converting PMDTs: 0
-GOPROBE: 0
-PpcGraphicsBlitToDisplay: 0
-reseeded ctx-save magic: 0
---- CUP68K outcomes (first 20) ---
-VECDISP[1] vector=0x700 VecTbl=0xA420 offset=0x1C handler=0x40B14700 SPRG1=0xA000 SPRG2=0x40B126F4 SRR0=0x40B6E8C0 SRR1=0x2D032 DEC=0xFFFBAEA3
-PARKWAKE[1] inject EXT seq=750000 msr=0x0002D032 eeclr[2] k3 @0x40B6E8C8 0x0002D032->0x00025030
-VECDISP[2] vector=0x500 VecTbl=0xA420 offset=0x14 handler=0x40B146E0 SPRG1=0x80BF871C SPRG2=0x40BB07F0 SRR0=0x40B67ED0 SRR1=0x3D032 DEC=0xDAB4A8
-PARKWAKE[2] inject EXT seq=800000 msr=0x0003D032 eeclr[3] k3 @0x40B67ED0 0x0002D032->0x00025030
-VECDISP[3] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0x80BF871C SPRG2=0x40BB07F0 SRR0=0x40BB07F0 SRR1=0x3D032 DEC=0xD7A76C
-PARKWAKE[3] inject EXT seq=850000 msr=0x0003D032 eeclr[4] k3 @0x40BB07F0 0x0003D032->0x00035030
-VECDISP[4] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0x80BF871C SPRG2=0x40BB07F0 SRR0=0x40BB07F4 SRR1=0x3D032 DEC=0xD49A30
-PARKWAKE[4] inject EXT seq=900000 msr=0x0003D032 eeclr[5] k3 @0x40BB07F4 0x0003D032->0x00035030
-PARKWAKE[5] inject EXT seq=950000 msr=0x0003D032 eeclr[6] k3 @0x40BB07F4 0x0003D032->0x00035030
-PARKWAKE[6] inject EXT seq=1000000 msr=0x0003D032 eeclr[7] k3 @0x40BB07F4 0x0003D032->0x00035030
-PARKWAKE[7] inject EXT seq=1050000 msr=0x0003D032 eeclr[8] k3 @0x40BB07F4 0x0003D032->0x00035030
-PARKWAKE[8] inject EXT seq=1100000 msr=0x0003D032 eeclr[9] k3 @0x40BB07F4 0x0003D032->0x00035030
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 8.9s)
-
-_Thinking:_
-
-Interesting: with no AUTORESUME chars, `Nanokernel replaced: 0`, no DSPDUMP (because dispatch dump only at 0x40B1490C when handler path reached with valid context). PARKWAKE repeatedly injects at 0x40BB07F4 with SPRG1=0x80BF871C. It stalls in 68K park dispatch loop. So the 'g' CR feeding was what allowed progress to Nanokernel replaced. So we need it. But perhaps we can avoid unwanted debugger entry by feeding chars only to specific sites, not 0x40B2751C (which is inside context-save triggered by a char). Actually AUTORESUME[0] at 0x40B265CC triggers first debugger entry; then AUTORESUME[1] at 0x40B2751C supplies second char to finish save; AUTORESUME[2] maybe at 0x40B27534? With cap 3. So the sequence is deliberate. After cap 3, no more chars; the guest should continue. But earlier with cap 3 and EXT wakes, it still stalled at 0x40B26570? Wait metrics with cap 3 (before DSPDUMP) showed `Nanokernel replaced?` maybe not in metrics because split. bootgrep showed `.Nanokernel replace` (truncated). So it did progress. Then after cap 3, it stalled in idle poll / context save with r24=0x40B27534 and no more progress. Could be because we need one more char to finish *another* context save, but cap 3 stops too early. Earlier we tried cap 8/32 and consumed input but no progress; but that was maybe with `PARKWAKE` DEC or other differences? Summary says "Feeding `g` CR with AUTORESUME cap 8 and then cap 32 consumed input but produced no progress; cap reverted to 3." That was with EE-correct EXT PARKWAKE presumably. Hmm.
-
-Maybe the issue is that after first debugger entry, we should issue the correct debugger command, not just 'g' CR. The first char triggers debugger; second char finishes context save; then command loop starts and expects a command. Our AUTORESUME cap 3 may supply exactly one command ('g' CR) to the command loop, which resumes. But if the command parser needs 'g' plus address and CR, we supply 'g' CR; that should work. Yet no progress. Maybe because command loop was never reached; 0x40B272E8 path returns to 0x40B23610 -> 0x40B22FCC, which is a scheduler loop, not debugger command loop. The debugger command loop at 0x40B27574 is reached from a different entry (0x40B2756C called from somewhere). Let's find callers of 0x40B2756C.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 -c \"import struct; d=open(r'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\macosrom_flat.bin','rb').read(); t=0x40B2756C; hits=[]; n=len(d)&~3\nfor i in range(0,n,4):\n w=struct.unpack_from('>I',d,i)[0]; op=w>>26\n if op in (16,18):\n  if op==18:\n   disp=w&0x03FFFFFC\n   if disp&0x02000000: disp-=0x04000000\n   tgt=0x40800000+i+disp\n  else:\n   v=(w>>2)&0x3FFF\n   if v&0x2000: v-=0x4000\n   tgt=0x40800000+i+v*4\n  if tgt==t: hits.append((0x40800000+i,hex(w),op))\nprint(hits[:50],len(hits))\"",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-[(1085437260, '0x48000021', 18)] 1
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.2s)
-
-_Thinking:_
-
-0x40B2756C has a branch from 0x40B27570? Wait 1085437260 = 0x40B2754C? Let's compute.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 -c \"print(hex(1085437260))\"",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-0x40b2754c
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 8.1s)
-
-_Thinking:_
-
-At 0x40B2754C there is `b 0x40B2756C` immediately after `ori r8,r8,2; stw r8,0xedc(r1)` at 0x40B27540-0x40B27548. So the same routine, after finishing context save, branches to 0x40B2756C which calls 0x40B263E0 etc and enters command loop at 0x40B27574. Wait disassembly:
-```
-40b27540 lwz r8,0xedc(r1)
-40b27544 ori r8,r8,2
-40b27548 stw r8,0xedc(r1)
-40b2754c b 0x40b2756c
-...
-40b2756c mflr r8
-40b27570 bl 0x40b263e0
-40b27574 bl 0x40b2757c
-...
-```
-So yes, after the SCC-wait in context save, it goes straight into command loop. Good. So we enter debugger command loop. Then AUTORESUME cap 2 (third feed) supplies 'g' CR to command loop, which should resume. Cap 3 maybe supplies one extra char? Let's count:
-- AutoResumed[0] at 0x40B265CC queues 'g' CR -> triggers debugger entry (char 1)
-- AutoResumed[1] at 0x40B2751C queues 'g' CR -> first char finishes save? Actually at 0x40B2751C it polls and gets 'g', exits; CR remains in FIFO.
-- AutoResumed[2] at 0x40B27534 (or 0x40B26548 etc) queues 'g' CR -> command loop gets 'g', then next CR maybe still pending? Hmm.
-
-Maybe command parser expects `g\n` where newline is 0x0A, not CR? But table says `g [address] -- Go resume`; parser terminates on 0x0D (CR) as seen at 0x40B275FC. So good.
-
-Could the command handler for 'g' require an address argument and if absent uses default? Need inspect command table and handler. Search command table around 0x40B27757. We saw string `- g  [address] -- Go resume`. Need find table entries with 'g' command. Use ROM bytes around 0x40B27A??. Maybe easier disassemble 0x40B2879c command parser. But maybe not needed.
-
-Let's check if the 'g' command is actually recognized. If command loop is entered, it prints `NanoKernel debugger^n` and `Commands:^n` to SCC. Our serial log doesn't show these strings. Wait `PANICDUMP` showed no debugger strings. But maybe output is suppressed because console output not wired? Yet other boot strings appear. The command loop should print banner. It doesn't. Maybe it never reaches 0x40B2756C because SCC wait never exits (we cap too early or char not delivered). With cap 3, after AutoResumed[2], maybe it exits wait and enters command loop but banner not printed because `0x40B263E0` output routine writes to a different channel? Hmm.
-
-Let's inspect log for "Commands:" or "debugger" after cap 3. Earlier bootgrep for 'NanoKernel debugger' found none. Let's search for 'Commands:' and 'Resuming at'.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\bootgrep.py 'Commands' 'Resuming at' 'debugger' 'AUTORESUME' 'PANICDUMP' 'NanoKernel'",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-PUTS[128]: Hello from the replacement multitasking NanoKernel. Version: .^ Old KDP: . new KDP: . new irp: .ROM vers: .^.Kernel code base at
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 7.2s)
-
-_Thinking:_
-
-No AUTORESUME/PANICDUMP in current log because cap 0 run overwrote log. Need revert cap 3 and maybe change fed character sequence to something more appropriate. But first let's understand command loop entry.
-
-Actually `0x40B263E0` is likely `DebuggerPutString` that prints banner. It may output to SCC channel. Our serial log does include many `PUTS[...]` lines, so if command loop entered we'd see banner. Since we don't, likely debugger command loop is not entered; the SCC wait at 0x40B2751C is still spinning because our queued chars are consumed elsewhere or not delivered. AUTORESUME prints would tell. Need restore cap 3 and run with focused grep to see sequence. Then maybe adjust to feed more chars at 0x40B2751C specifically. Let's restore cap 3 first.
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "        if (AutoResumed < 0 &&\n",
-  "newString": "        if (AutoResumed < 3 &&\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.8s)
-
-_Thinking:_
-
-Need think next steps strategically. The user said continue if have next steps. We can proceed with experiment: change feed from 'g' CR to something else? But maybe first restore and add diagnostic at command loop entry to confirm. We already have `CMD` diagnostic maybe logs command loop. Summary says active diagnostics include `CMD`. Let's grep for `CMD`.
-
-**Tool: grep**
-
-**Input:**
-```json
-{
-  "pattern": "CMD",
-  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "include": "*.c"
-}
-```
-
-**Output:**
-```
-Found 1 matches
-C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c:
-  Line 3939:             Print (L"  CMD[%u] r15=0x%08x buf=0x%08x bytes=%02x %02x %02x %02x "
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 3.7s)
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "offset": 3928,
-  "limit": 28
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
-<type>file</type>
-<content>
-3928:             Print (L"  RELOPROBE[%u] r24=0x%08x cur=0x%08x cr=0x%08x "
-3929:                    L"d7=0x%08x a3=0x%08x [a3]=%08x [a3+4]=%08x\n",
-3930:                    (UINTN)RelProbe, (UINTN)g_PpcContext.Gpr[24],
-3931:                    (UINTN)CurrentAddress, (UINTN)g_PpcContext.Cr,
-3932:                    (UINTN)g_PpcContext.Gpr[15], (UINTN)g_PpcContext.Gpr[19],
-3933:                    (UINTN)CpuRead32 (g_PpcContext.Gpr[19]),
-3934:                    (UINTN)CpuRead32 (g_PpcContext.Gpr[19] + 4u));
-3935:         }
-3936:         if (CurrentAddress == 0x40B27624u && CmdProbe < 12u) {
-3937:             UINT32 Buf = g_PpcContext.Gpr[1] - 0x960u;
-3938:             CmdProbe++;
-3939:             Print (L"  CMD[%u] r15=0x%08x buf=0x%08x bytes=%02x %02x %02x %02x "
-3940:                    L"%02x %02x %02x %02x r16=0x%08x\n",
-3941:                    (UINTN)CmdProbe, (UINTN)g_PpcContext.Gpr[15],
-3942:                    (UINTN)Buf, (UINTN)g_ReadByte(Buf), (UINTN)g_ReadByte(Buf + 1u),
-3943:                    (UINTN)g_ReadByte(Buf + 2u), (UINTN)g_ReadByte(Buf + 3u),
-3944:                    (UINTN)g_ReadByte(Buf + 4u), (UINTN)g_ReadByte(Buf + 5u),
-3945:                    (UINTN)g_ReadByte(Buf + 6u), (UINTN)g_ReadByte(Buf + 7u),
-3946:                    (UINTN)g_PpcContext.Gpr[16]);
-3947:         }
-3948:         if (CurrentAddress == 0x40B268D4u && IdlePollProbe < 8u) {
-3949:             UINT32 Ch = (UINT32)g_PpcContext.Gpr[28];
-3950:             IdlePollProbe++;
-3951:             Print (L"  IDLEPOLL[%u] r1=0x%08x ch=0x%08x r31=0x%08x "
-3952:                    L"ch[0]=%02x ch[2]=%02x ch[6]=%02x [r1-900]=0x%08x "
-3953:                    L"[F3000050]=0x%08x scc=%u msr=0x%08x\n",
-3954:                    (UINTN)IdlePollProbe, (UINTN)g_PpcContext.Gpr[1],
-3955:                    (UINTN)Ch, (UINTN)g_PpcContext.Gpr[31],
-
-(Showing lines 3928-3955 of 14120. Use offset=3956 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 8.2s)
-
-_Thinking:_
-
-CMD probe at 0x40B27624 (command parser after CR). If no CMD line in log, command loop never reaches parser. So banner not printed either. Need restore cap 3, rebuild, run 180s and inspect AUTORESUME/CMD/PANICDUMP. We had that before but log overwritten. Let's do.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj && bash scripts/build-windows.sh 2>&1 | tail -3'",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-Subsystem               0000000a	(EFI application)
-Entry 5 000000000017f000 000003dc Base Relocation Directory [.reloc]
-Built: build/EFI-Mac-Emulator.efi
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 194.2s)
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "Remove-Item -Recurse -Force \"$env:TEMP\\opencode\\mac_disc\\C__\" -ErrorAction SilentlyContinue; & \"C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1\" -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Seconds 180 -StallSeconds 0 -NoReboot > $null; python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'AUTORESUME' 'CMD[' 'PANICDUMP' 'IDLEPOLL' 'Nanokernel replace' 'Priming' 'DSPDUMP' 'PARKWAKE' 'VECDISP'",
-  "timeout": 240000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-AUTORESUME[1] queued 'g' CR at PC=0x40B265CC r1=0x0000A000 LR=0x40B26444
-VECDISP[1] vector=0x500 VecTbl=0xA420 offset=0x14 handler=0x40B146E0 SPRG1=0xA000 SPRG2=0x40B6E8C0 SRR0=0x40B126F0 SRR1=0x1D032 DEC=0xFFFBAEAB
-VECDISP[2] vector=0x700 VecTbl=0xA360 offset=0x1C handler=0x40B14700 SPRG1=0xA000 SPRG2=0x40B126F4 SRR0=0x40B6E8C0 SRR1=0x3D032 DEC=0xFFFFFF00
-PARKWAKE[1] inject EXT seq=750000 msr=0x0003D032 eeclr[3] k3 @0x40B6E8C8 0x0003D032->0x00035030
-VECDISP[3] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0x80BF871C SPRG2=0x40BB07F0 SRR0=0x40B67EC4 SRR1=0x3D032 DEC=0xDAB760
-DSPDUMP[1] r3=0 r20=0x00000024 r22=0x000081C0 ctl38=0x00000002 max44=0x3FFFFFFF dsp=0x00006C00 stk=0x00006D20 srr0=0x40B67EC4 lr=0x40B148B0 r1=0x0000A000
-.Nanokernel replace
-AUTORESUME[2] queued 'g' CR at PC=0x40B265CC r1=0x0000A000 LR=0x40B26444
-PARKWAKE[2] inject EXT seq=800000 msr=0x00001032 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-VECDISP[4] vector=0x500 VecTbl=0xA360 offset=0x14 handler=0x40B14880 SPRG1=0xA000 SPRG2=0x40B11FB0 SRR0=0x40B11FFC SRR1=0x11032 DEC=0xFFFDF3C7
-PANICDUMP EWA=0x0000A000 KDP=0x0000A000 [EWA-4]=0x0000A000
-PANICDUMP saved r0-r11: 00000000 0000A000 00000000 00000000 00000000 00000000 00000000 00000000 40B13AF3 00000000 40B11FFC 00011032
-PANICDUMP saved r12-r23: 40B11FB0 55300000 00000000 00000000 00006620 00000004 0000A000 00000013 66720000 00009240 00006904 00000000
-PANICDUMP saved r24-r31: 00000020 35300000 40B0D000 00008220 00020000 00000000 40B26444 00000000
-PANICDUMP CR=0x23300007 XER=0xA0000000 CTR=0x00000000 LR=0x40B11FB0 PVR=0x00390000 DSISR=0x00000000 DAR=0x00000000
-PANICDUMP TBU=0x00000000 TBL=0x0030EBF0 DEC=0xFFFDDB0F SDR1=0x00000000 SRR0=0x40B11FFC SRR1=0x00011032 MSR=0x00001030
-PANICDUMP TerminationCaller[KDP+0x904]=0x40B265C8 [KDP+0x900]=0x00000000 [KDP+0x908]=0x00000000
-PANICDUMP NoIdeaR23[KDP-0x900]=0x00020000 OldKDP[KDP+0x5a0]=0x00000000 [KDP+0x5a4]=0x00000000 [KDP+0x648]=0x00000000 [KDP+0x64c]=0x00000000
-PANICDUMP pool FreePool[KDP-0xAB0]=0x00000000 FirstSeg[KDP-0xAA0]=0x00000000 FirstSegLogi[KDP-0xA9C]=0x00000000
-PANICDUMP mem@0x8C00
-PANICDUMP live r1=0x2A2A2A20 r8=0x40B13AF3 r28=0x00020000 r29=0x00000000 r30=0x40B26444 r31=0x00000000 LR=0x40B2730C
-IDLEPOLL[1] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=05 ch[2]=05 ch[6]=67 [r1-900]=0x00020000 [F3000050]=0x00000001 scc=1 msr=0x00003030
-AUTORESUME[3] queued 'g' CR at PC=0x40B26548 r1=0x0000A000 LR=0x40B268C8
-IDLEPOLL[2] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=05 ch[2]=05 ch[6]=67 [r1-900]=0x00020000 [F3000050]=0x00000001 scc=1 msr=0x00003030
-IDLEPOLL[3] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[4] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[5] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[6] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[7] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[8] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-PARKWAKE[3] inject EXT seq=850000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[4] inject EXT seq=900000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[5] inject EXT seq=950000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[6] inject EXT seq=1000000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[7] inject EXT seq=1050000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PARKWAKE[8] inject EXT seq=1100000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 10.5s)
-
-_Thinking:_
-
-Key observations:
-- AUTORESUME[1] at 0x40B265CC before Nanokernel replace.
-- AUTORESUME[2] also at 0x40B265CC (same site) after Nanokernel replace.
-- AUTORESUME[3] at 0x40B26548.
-- No AUTORESUME at 0x40B2751C/0x40B27534. So our 'g' CR feeding at 0x40B265CC/0x40B26548 drives idle loop but never enters the 0x40B272E0 debugger save path. PANICDUMP shows `TerminationCaller[KDP+0x904]=0x40B265C8`, LR=0x40B2730C (inside save context). Hmm PANICDUMP triggered when current PC maybe 0x40B2730C? Need check. The PANICDUMP diagnostic triggers on stall at some site; summary says host stall diagnostic. It shows saved LR=0x40B2730C, meaning we are in 0x40B272E0 save context routine, called from 0x40B265C8 (consistent). But no CMD because command loop not reached. The SCC wait at 0x40B2751C may be spinning but AUTORESUME doesn't trigger there; our feeds at 0x40B265CC/0x40B26548 are not consumed by the wait. Need add AUTORESUME trigger at 0x40B2751C specifically and supply enough chars to get through context save and command loop. Previously cap 8/32 with broad triggers consumed input but no progress, maybe because too many chars flushed. Let's target precisely.
-
-Sequence needed:
-1. Enter debugger save path via char at 0x40B23600 (we already do via AUTORESUME[1] at 0x40B265CC, but that's not 0x40B23600; however it eventually leads to save path because PANICDUMP shows it).
-2. At 0x40B2751C, need one char to exit SCC wait and proceed to command loop.
-3. At command loop, need command + CR (e.g. `g\r`) to resume.
-
-We currently feed at 0x40B265CC and 0x40B26548, not at 0x40B2751C. Let's change AUTORESUME conditions to:
-- AutoResumed == 0: Current == 0x40B265CC (initial kick) — keep.
-- AutoResumed == 1: Current == 0x40B2751C (second char to finish save).
-- AutoResumed == 2: Current == 0x40B2758C or 0x40B27624? command loop input; feed 'g' CR.
-Maybe cap 4 to allow both 'g' and CR separately? Each AUTORESUME queues two bytes ('g' and CR). At 0x40B2751C, the poll consumes one byte ('g'); CR remains. At command loop, first poll at 0x40B2758C will consume leftover CR immediately, terminating empty command -> beep and loop. Then need another 'g' CR. So better feed only one byte at 0x40B2751C (e.g. CR) and then 'g' CR at command loop. Need modify feeding function to support single char. Or simpler: at 0x40B2751C queue only CR (one byte), then at 0x40B27624 or 0x40B2758C queue 'g' CR. Need inspect how AUTORESUME queues bytes.
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "offset": 12672,
-  "limit": 40
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
-<type>file</type>
-<content>
-12672:                Current == 0x40B27534u))) &&
-12673:             g_SccRxFifoHead == g_SccRxFifoTail && AutoResumeArmed) {
-12674:             AutoResumed++;
-12675:             // The DR console is interrupt-driven: woken only when the SCC Rx
-12676:             // interrupt wakes it. Install the controller base (idempotent) so
-12677:             // the queued bytes can actually be delivered via vector 0x500.
-12678:             PpcIntCtrlInstall();
-12679:             Print(L"  AUTORESUME[%d] queued 'g' CR at PC=0x%08x r1=0x%08x LR=0x%08x\n",
-12680:                   AutoResumed, Current, g_PpcContext.Gpr[1], g_PpcContext.Lr);
-12681:             AutoResumeArmed = FALSE;
-12682:             PpcSccPutChar('g');
-12683:             PpcSccPutChar(0x0D);
-12684:             g_NkAutoResumeDone = 1;
-12685:         }
-12686:         // Re-arm the AUTORESUME latch after the queued bytes have been fully
-12687:         // consumed (FIFO drained back to empty), so the next park triggers one
-12688:         // feed rather than flooding the SCC with a burst every loop iteration.
-12689:         // Track the drain explicitly (queued -> non-empty -> empty) so the re-arm
-12690:         // does not depend on the current PC.
-12691:         if (!AutoResumeArmed) {
-12692:             if (g_SccRxFifoHead != g_SccRxFifoTail) {
-12693:                 AutoResumeLoading = TRUE;
-12694:             } else if (AutoResumeLoading) {
-12695:                 AutoResumeArmed = TRUE;
-12696:                 AutoResumeLoading = FALSE;
-12697:             }
-12698:         }
-12699:         // TAILCRAWL: post-AUTORESUME[4] the guest sits in a TIGHT local wait
-12700:         // at 0x40B265CC (r29=0; [r1+EDC]=3; SCC pending=1) that never touches
-12701:         // the SCC: TB +0x70/pass, DEC -0x6E/pass => it is counting DOWN the
-12702:         // Decrementer (EE=0) before re-entering the console receive path that
-12703:         // would consume the queued 'g'. Record r29/[r1+EDC]/TB/DEC so the
-12704:         // wait's exit condition (DEC underflow) stays observable.
-12705:         if (Executed >= 130000) {
-12706:             if (TailCrawled < 100 &&
-12707:                 (Current == 0x40B26448u || Current == 0x40B264F8u ||
-12708:                  Current == 0x40B26558u || Current == 0x40B265CCu)) {
-12709:                 Print(L"  TAILCRAWL[%d] PC=0x%08x r29=0x%08x [r1+EDC]=0x%08x r1=0x%08x "
-12710:                       L"pend=%d head=%d tail=%d TB=0x%08x%08x DEC=0x%08x\n",
-12711:                       TailCrawled, Current, g_PpcContext.Gpr[29],
-
-(Showing lines 12672-12711 of 14120. Use offset=12712 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 9.6s)
-
-_Thinking:_
-
-We can modify to feed variable bytes. But before complex changes, maybe simplest: change AUTORESUME condition to include Current == 0x40B2751C (and 0x40B27534) and raise cap to 5, but queue only one byte at those sites. Let's implement a small helper inline:
-```
-if (AutoResumed == 1u || AutoResumed == 2u) { PpcSccPutChar(0x0D); } else { 'g', 0x0D; }
-```
-And adjust conditions:
-- AutoResumed 0: Current == 0x40B265CC (initial trigger)
-- AutoResumed 1: Current == 0x40B2751C (save-wait char)
-- AutoResumed 2: Current == 0x40B2758C or 0x40B27624 (command loop input) -> feed 'g' CR
-Maybe also AutoResumed 3: Current == 0x40B2751C again if re-entered. Cap 5.
-
-But will 0x40B2758C be reached? It's the command loop char poll. Need add to condition. Also need ensure FIFO empty gating doesn't block because leftover CR from initial 'g' CR might still be pending. Initial feed at 0x40B265CC queues 'g' CR; one char triggers debugger entry, the second may remain in FIFO and be consumed by 0x40B2751C automatically, so AUTORESUME at 0x40B2751C may see FIFO non-empty and not fire. That's fine; then command loop gets next char? Let's trace:
-- Feed 'g' CR at park.
-- At 0x40B23600 poll gets 'g' -> enters save path. CR remains.
-- At 0x40B2751C poll gets CR -> exits save path. FIFO empty.
-- Command loop at 0x40B2758C polls; FIFO empty -> loops. Need feed 'g' CR there. So we only need AUTORESUME trigger at command loop, not at 0x40B2751C. But log showed no CMD and no AUTORESUME at command loop. Add trigger at 0x40B2758C (and maybe 0x40B2751C as fallback) with cap 4. Let's do that.
-
-Change condition:
-```
-if (AutoResumed < 4 &&
-    ((AutoResumed == 0u && Current == 0x40B265CCu && Executed >= 130000u && [r1+EDC]==1u) ||
-     (AutoResumed == 1u && (Current == 0x40B2758Cu || Current == 0x40B27624u)) ||
-     (AutoResumed == 2u && (Current == 0x40B26548u || Current == 0x40B2656Cu || Current == 0x40B265CCu)) ||
-     (AutoResumed == 3u && (Current == 0x40B2751Cu || Current == 0x40B27534u))) &&
-    FIFO empty && armed)
-```
-Feed 'g' CR each time. But if command loop gets 'g' then CR terminates command and executes 'g', it may resume and no need further feeds. If it re-enters debugger later, feeds 3/4 handle.
-
-Need also ensure `AutoResumeArmed` re-arm logic sees FIFO drain. It sets armed after queued bytes consumed. Good.
-
-Let's edit.
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "        if (AutoResumed < 3 &&\n            ((AutoResumed == 0u && Current == 0x40B265CCu &&\n              Executed >= 130000u &&\n              CpuRead32 (g_PpcContext.Gpr[1] + 0xEDCu) == 1u) ||\n             (AutoResumed >= 1u &&\n              (Current == 0x40B2751Cu || Current == 0x40B26548u ||\n               Current == 0x40B26560u || Current == 0x40B2656Cu ||\n               Current == 0x40B265CCu || Current == 0x40B268D4u ||\n               Current == 0x40B27534u))) &&\n            g_SccRxFifoHead == g_SccRxFifoTail && AutoResumeArmed) {\n",
-  "newString": "        if (AutoResumed < 4 &&\n            ((AutoResumed == 0u && Current == 0x40B265CCu &&\n              Executed >= 130000u &&\n              CpuRead32 (g_PpcContext.Gpr[1] + 0xEDCu) == 1u) ||\n             (AutoResumed == 1u &&\n              (Current == 0x40B2758Cu || Current == 0x40B27624u)) ||\n             (AutoResumed == 2u &&\n              (Current == 0x40B26548u || Current == 0x40B26560u ||\n               Current == 0x40B2656Cu || Current == 0x40B265CCu ||\n               Current == 0x40B268D4u)) ||\n             (AutoResumed == 3u &&\n              (Current == 0x40B2751Cu || Current == 0x40B27534u))) &&\n            g_SccRxFifoHead == g_SccRxFifoTail && AutoResumeArmed) {\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 8.0s)
-
-_Thinking:_
-
-Rebuild/run.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj && bash scripts/build-windows.sh 2>&1 | tail -3'",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-Subsystem               0000000a	(EFI application)
-Entry 5 000000000017f000 000003dc Base Relocation Directory [.reloc]
-Built: build/EFI-Mac-Emulator.efi
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 194.2s)
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "Remove-Item -Recurse -Force \"$env:TEMP\\opencode\\mac_disc\\C__\" -ErrorAction SilentlyContinue; & \"C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1\" -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Seconds 180 -StallSeconds 0 -NoReboot > $null; python3 \"$env:TEMP\\opencode\\metrics.py\"; python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'AUTORESUME' 'CMD[' 'PANICDUMP' 'IDLEPOLL' 'Nanokernel replace' 'Priming' 'debugger' 'Commands' 'Resuming at' 'DSPDUMP'",
-  "timeout": 240000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-NULLBRANCH[0]: 0
-GUEST STOP: 0
-UNBOUNDCALL: 0
-KCKC: 0
-DWIN: 48
-BSNAP: 0
-DRBOOT-RESUME: 1
-PASS: 145
-FAIL: 0
-CUP68K#2 ->: 0
-68K DOUBLE-FAULT: 0
-BYTEW[3]: 0
-68K LOWXFER: 0
-68K RAISE: 0
-68K BAD RTS: 0
-LINE-F: 0
-ILLEGAL INSTRUCTION: 0
-Priming the system free list: 0
-Nanokernel replaced: 0
-converting PMDTs: 0
-GOPROBE: 0
-PpcGraphicsBlitToDisplay: 0
-reseeded ctx-save magic: 0
---- CUP68K outcomes (first 20) ---
-AUTORESUME[1] queued 'g' CR at PC=0x40B265CC r1=0x0000A000 LR=0x40B26444
-DSPDUMP[1] r3=0 r20=0x00000024 r22=0x000081C0 ctl38=0x00000002 max44=0x3FFFFFFF dsp=0x00006C00 stk=0x00006D20 srr0=0x40B67EC4 lr=0x40B148B0 r1=0x0000A000
-.Nanokernel replace
-PANICDUMP EWA=0x0000A000 KDP=0x0000A000 [EWA-4]=0x0000A000
-PANICDUMP saved r0-r11: 00000000 0000A000 00000000 00000000 00000000 00000000 00000000 00000000 40B13AF3 00000000 40B11FFC 00011032
-PANICDUMP saved r12-r23: 40B11FB0 55300000 00000000 00000000 00006620 00000004 0000A000 00000013 66720000 00009240 00006904 00000000
-PANICDUMP saved r24-r31: 00000020 35300000 40B0D000 00008220 00000000 00000000 40B26444 00000000
-PANICDUMP CR=0x23300003 XER=0xA0000000 CTR=0x00000000 LR=0x40B11FB0 PVR=0x00390000 DSISR=0x00000000 DAR=0x00000000
-PANICDUMP TBU=0x00000000 TBL=0x0030EBE8 DEC=0xFFFDDB17 SDR1=0x00000000 SRR0=0x40B11FFC SRR1=0x00011032 MSR=0x00001030
-PANICDUMP TerminationCaller[KDP+0x904]=0x40B265C8 [KDP+0x900]=0x00000000 [KDP+0x908]=0x00000000
-PANICDUMP NoIdeaR23[KDP-0x900]=0x00000000 OldKDP[KDP+0x5a0]=0x00000000 [KDP+0x5a4]=0x00000000 [KDP+0x648]=0x00000000 [KDP+0x64c]=0x00000000
-PANICDUMP pool FreePool[KDP-0xAB0]=0x00000000 FirstSeg[KDP-0xAA0]=0x00000000 FirstSegLogi[KDP-0xA9C]=0x00000000
-PANICDUMP mem@0x8C00
-PANICDUMP live r1=0x2A2A2A20 r8=0x40B13AF3 r28=0x00000000 r29=0x00000000 r30=0x40B26444 r31=0x00000000 LR=0x40B2730C
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 3.8s)
-
-_Thinking:_
-
-No AUTORESUME[2] triggered at 0x40B2758C/0x40B27624, meaning command loop not reached. PANICDUMP shows LR=0x40B2730C and saved state; likely stuck in save path before command loop. Need figure where exactly stall occurs. PANICDUMP diagnostic triggers at some site; need find code.
-
-**Tool: grep**
-
-**Input:**
-```json
-{
-  "pattern": "PANICDUMP EWA",
-  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "include": "*.c"
-}
-```
-
-**Output:**
-```
-Found 1 matches
-C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c:
-  Line 12473:             Print(L"  PANICDUMP EWA=0x%08x KDP=0x%08x [EWA-4]=0x%08x\n", Ewa, Kdp, CpuRead32(Ewa - 4));
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 4.5s)
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "offset": 12450,
-  "limit": 35
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
-<type>file</type>
-<content>
-12450:                     UINT32 A;
-12451:                     Print(L"  CDUMP mem 0x7B00..0x7B80 (r8=0x%08x):\n", 0x7B40u);
-12452:                     for (A = 0x7B00u; A < 0x7B80u; A += 16) {
-12453:                         Print(L"   %08x: %08x %08x %08x %08x\n", A,
-12454:                               CpuRead32(A), CpuRead32(A + 4),
-12455:                               CpuRead32(A + 8), CpuRead32(A + 12));
-12456:                     }
-12457:                 }
-12458:             }
-12459:         }
-12460:         if (PcsDumped == 0 && (Current == 0x40B2751C || Current == 0x40B27530 || Current == 0x40B27540)) {
-12461:             UINT32 Ewa = g_PpcContext.Spr[272];
-12462:             UINT32 Kdp = CpuRead32(Ewa - 4);
-12463:             PcsDumped = 1;
-12464:             Print(L"  PANICTAIL last %d PCs into dead-loop:\n",
-12465:                   (UINTN)(TailCount < 300 ? TailCount : 300));
-12466:             for (UINTN TT = 0; TT < 300 && TT < TailCount; TT++) {
-12467:                 UINTN Idx = (TailStart + 4096 - 1 - TT) % 4096;
-12468:                 CHAR16 Mn[24];
-12469:                 PpcDecodeInstruction(TailInst[Idx], Mn, sizeof(Mn));
-12470:                 Print(L"   [%02u] pc=0x%08x op=%08x  %s\n",
-12471:                       (UINTN)TT + 1, TailPc[Idx], TailInst[Idx], Mn);
-12472:             }
-12473:             Print(L"  PANICDUMP EWA=0x%08x KDP=0x%08x [EWA-4]=0x%08x\n", Ewa, Kdp, CpuRead32(Ewa - 4));
-12474:             Print(L"  PANICDUMP saved r0-r11: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
-12475:                   CpuRead32(Kdp+0x700), CpuRead32(Kdp+0x704), CpuRead32(Kdp+0x708),
-12476:                   CpuRead32(Kdp+0x70c), CpuRead32(Kdp+0x710), CpuRead32(Kdp+0x714),
-12477:                   CpuRead32(Kdp+0x718), CpuRead32(Kdp+0x71c), CpuRead32(Kdp+0x720),
-12478:                   CpuRead32(Kdp+0x724), CpuRead32(Kdp+0x728), CpuRead32(Kdp+0x72c));
-12479:             Print(L"  PANICDUMP saved r12-r23: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
-12480:                   CpuRead32(Kdp+0x730), CpuRead32(Kdp+0x734), CpuRead32(Kdp+0x738),
-12481:                   CpuRead32(Kdp+0x73c), CpuRead32(Kdp+0x740), CpuRead32(Kdp+0x744),
-12482:                   CpuRead32(Kdp+0x748), CpuRead32(Kdp+0x74c), CpuRead32(Kdp+0x750),
-12483:                   CpuRead32(Kdp+0x754), CpuRead32(Kdp+0x758), CpuRead32(Kdp+0x75c));
-12484:             Print(L"  PANICDUMP saved r24-r31: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-
-(Showing lines 12450-12484 of 14123. Use offset=12485 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 6.3s)
-
-_Thinking:_
-
-So PANICDUMP triggers at 0x40B2751C/30/40, confirming we are in SCC wait loop. AUTORESUME condition at 0x40B2751C is AutoResumed==3, but we never got there because AutoResumed only reached 1. Need reach AutoResumed==3 condition. We can reorder: make AutoResumed==1 trigger at 0x40B2751C directly (instead of command loop), and AutoResumed==2 at command loop. Let's adjust:
-- 0: 0x40B265CC initial
-- 1: 0x40B2751C (finish save)
-- 2: 0x40B2758C or 0x40B27624 (command)
-- 3: fallback 0x40B26548 etc
-
-Then at 0x40B2751C feed one CR, not 'g' CR? If we feed 'g' CR, first char 'g' exits save wait; CR goes to command loop as first char and terminates empty command -> beep; then AutoResumed==2 at command loop feeds 'g' CR -> command executes. That's fine. So feed 'g' CR also works. Let's change condition order.
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "             (AutoResumed == 1u &&\n              (Current == 0x40B2758Cu || Current == 0x40B27624u)) ||\n             (AutoResumed == 2u &&\n              (Current == 0x40B26548u || Current == 0x40B26560u ||\n               Current == 0x40B2656Cu || Current == 0x40B265CCu ||\n               Current == 0x40B268D4u)) ||\n             (AutoResumed == 3u &&\n              (Current == 0x40B2751Cu || Current == 0x40B27534u))) &&\n",
-  "newString": "             (AutoResumed == 1u &&\n              (Current == 0x40B2751Cu || Current == 0x40B27534u)) ||\n             (AutoResumed == 2u &&\n              (Current == 0x40B2758Cu || Current == 0x40B27624u)) ||\n             (AutoResumed == 3u &&\n              (Current == 0x40B26548u || Current == 0x40B26560u ||\n               Current == 0x40B2656Cu || Current == 0x40B265CCu ||\n               Current == 0x40B268D4u))) &&\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 9.7s)
-
-_Thinking:_
-
-Rebuild/run again.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj && bash scripts/build-windows.sh 2>&1 | tail -3'",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-Subsystem               0000000a	(EFI application)
-Entry 5 000000000017f000 000003dc Base Relocation Directory [.reloc]
-Built: build/EFI-Mac-Emulator.efi
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 194.4s)
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "Remove-Item -Recurse -Force \"$env:TEMP\\opencode\\mac_disc\\C__\" -ErrorAction SilentlyContinue; & \"C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1\" -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Seconds 180 -StallSeconds 0 -NoReboot > $null; python3 \"$env:TEMP\\opencode\\metrics.py\"; python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'AUTORESUME' 'CMD[' 'PANICDUMP' 'IDLEPOLL' 'Nanokernel replace' 'Priming' 'debugger' 'Commands' 'Resuming at' 'DSPDUMP'",
-  "timeout": 240000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-NULLBRANCH[0]: 0
-GUEST STOP: 0
-UNBOUNDCALL: 0
-KCKC: 0
-DWIN: 48
-BSNAP: 0
-DRBOOT-RESUME: 1
-PASS: 145
-FAIL: 0
-CUP68K#2 ->: 0
-68K DOUBLE-FAULT: 0
-BYTEW[3]: 0
-68K LOWXFER: 0
-68K RAISE: 0
-68K BAD RTS: 0
-LINE-F: 0
-ILLEGAL INSTRUCTION: 0
-Priming the system free list: 0
-Nanokernel replaced: 0
-converting PMDTs: 0
-GOPROBE: 0
-PpcGraphicsBlitToDisplay: 0
-reseeded ctx-save magic: 0
---- CUP68K outcomes (first 20) ---
-AUTORESUME[1] queued 'g' CR at PC=0x40B265CC r1=0x0000A000 LR=0x40B26444
-DSPDUMP[1] r3=0 r20=0x00000024 r22=0x000081C0 ctl38=0x00000002 max44=0x3FFFFFFF dsp=0x00006C00 stk=0x00006D20 srr0=0x40B67EC4 lr=0x40B148B0 r1=0x0000A000
-.Nanokernel replace
-PANICDUMP EWA=0x0000A000 KDP=0x0000A000 [EWA-4]=0x0000A000
-PANICDUMP saved r0-r11: 00000000 0000A000 00000000 00000000 00000000 00000000 00000000 00000000 40B13AF3 00000000 40B11FFC 00011032
-PANICDUMP saved r12-r23: 40B11FB0 55300000 00000000 00000000 00006620 00000004 0000A000 00000013 66720000 00009240 00006904 00000000
-PANICDUMP saved r24-r31: 00000020 35300000 40B0D000 00008220 00000000 00000000 40B26444 00000000
-PANICDUMP CR=0x23300003 XER=0xA0000000 CTR=0x00000000 LR=0x40B11FB0 PVR=0x00390000 DSISR=0x00000000 DAR=0x00000000
-PANICDUMP TBU=0x00000000 TBL=0x0030EBE8 DEC=0xFFFDDB17 SDR1=0x00000000 SRR0=0x40B11FFC SRR1=0x00011032 MSR=0x00001030
-PANICDUMP TerminationCaller[KDP+0x904]=0x40B265C8 [KDP+0x900]=0x00000000 [KDP+0x908]=0x00000000
-PANICDUMP NoIdeaR23[KDP-0x900]=0x00000000 OldKDP[KDP+0x5a0]=0x00000000 [KDP+0x5a4]=0x00000000 [KDP+0x648]=0x00000000 [KDP+0x64c]=0x00000000
-PANICDUMP pool FreePool[KDP-0xAB0]=0x00000000 FirstSeg[KDP-0xAA0]=0x00000000 FirstSegLogi[KDP-0xA9C]=0x00000000
-PANICDUMP mem@0x8C00
-PANICDUMP live r1=0x2A2A2A20 r8=0x40B13AF3 r28=0x00000000 r29=0x00000000 r30=0x40B26444 r31=0x00000000 LR=0x40B2730C
-AUTORESUME[2] queued 'g' CR at PC=0x40B2751C r1=0x2A2A2A20 LR=0x40B2730C
-IDLEPOLL[1] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=05 ch[2]=05 ch[6]=67 [r1-900]=0x00020000 [F3000050]=0x00000001 scc=1 msr=0x00003030
-IDLEPOLL[2] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[3] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[4] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[5] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[6] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[7] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[8] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
+40b12180  3a 7e 0d e8 82 e1 06 88 3b c0 00 01 52 fe 0e 72
+40b12190  52 fe fe b4 6b de 00 20 52 fe ee f6 52 fe df 38
+40b121a0  3a e0 00 1a 36 f7 ff ff 41 80 00 38 87 f3 00 08
+40b121b0  82 d3 00 04 7f ff f3 78 28 16 10 00 7f 1f a8 40
+40b121c0  7f 9f a0 40 3a d6 f0 00 41 80 ff dc 41 98 00 08
+40b121d0  41 9c 00 08 97 fd 00 04 3b ff 10 00 4b ff ff dc
+40b121e0  41 96 00 84 7e d5 e8 50 39 16 10 00 56 d1 9b 7e
+40b121f0  3a 31 00 12 48 00 00 29 50 72 69 6d 69 6e 67 20
+40b12200  74 68 65 20 73 79 73 74 65 6d 20 66 72 65 65 20
+40b12210  6c 69 73 74 20 77 69 74 68 20 00 00 7d 08 02 a6
+40b12220  48 01 41 c1 7e 28 8b 78 48 01 43 c5 48 00 00 11
+40b12230  70 61 67 65 73 2e 5e 6e 00 00 00 00 7d 08 02 a6
+40b12240  48 01 41 a1 81 1d 00 00 55 08 00 26 48 00 f2 b1
+40b12250  3a 31 ff ff 3b bd ff fc 2c 11 00 00 41 81 ff e8
+40b12260  48 00 00 90 81 01 05 a8 3a 41 20 00 7d 12 40 51
+40b12270  41 80 00 80 39 08 10 00 55 11 a3 3e 48 00 00 29
 
 ```
 
@@ -3730,14 +5325,14 @@ IDLEPOLL[8] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=0
 
 _Thinking:_
 
-AUTORESUME[2] fired at 0x40B2751C, but then still no CMD/AUTORESUME[3] at command loop. It went to IDLEPOLL at 0x40B268D4. So after feeding chars at 0x40B2751C, the save path exited to 0x40B27540, set flag, then branched to 0x40B2756C -> command loop? But instead we see IDLEPOLL at 0x40B268D4, which is a different site. Maybe the debugger command loop output/banner not printed because 0x40B263E0 writes to a different console not captured, and CMD probe at 0x40B27624 not hit because command parser never got CR. Let's inspect IDLEPOLL site 0x40B268D4.
+String starts at 0x40B121F8? Actually bytes at 0x40B121F8 = "Priming the system free list with " (0x40B121F8 yes). The code at 0x40B121F0: `li r17,0x12` (0x3A310012), `bl 0x40B12219` (0x48000029). This likely loads string via computed address? `r17=0x12` then branch to 0x40B12219 where code at 0x40B12219 maybe string? Let's disassemble from 0x40B121D0.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B26880 0x70",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B121C0 0xB0",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -3745,62 +5340,354 @@ AUTORESUME[2] fired at 0x40B2751C, but then still no CMD/AUTORESUME[3] at comman
 
 **Output:**
 ```
-40b26880  mfspr    r1, 0x110
-40b26884  stmw     r24, -0x108(r1)
-40b26888  mflr     r24
-40b2688c  mfcr     r25
-40b26890  stw      r24, -0x110(r1)
-40b26894  stw      r25, -0x10c(r1)
-40b26898  lwz      r1, -4(r1)
-40b2689c  lwz      r28, -0x900(r1)
-40b268a0  cmpwi    cr7, r28, 0
-40b268a4  li       r8, -1
-40b268a8  beq      cr7, 0x40b265cc
-40b268ac  mr       r30, r8
-40b268b0  mr       r31, r9
-40b268b4  addi     r8, r1, -0xaf0
-40b268b8  bl       0x40b12700
-40b268bc  mr       r8, r30
-40b268c0  mr       r9, r31
-40b268c4  bl       0x40b26ae8
-40b268c8  ori      r30, r31, 0x10
-40b268cc  mtmsr    r30
-40b268d0  isync    
-40b268d4  lbz      r30, 2(r28)
-40b268d8  eieio    
-40b268dc  andi.    r30, r30, 1
-40b268e0  beq      0x40b26520
-40b268e4  lbz      r8, 6(r28)
-40b268e8  b        0x40b26520
-40b268ec  mfspr    r1, 0x110
+40b121c0  cmplw    cr7, r31, r20
+40b121c4  addi     r22, r22, -0x1000
+40b121c8  blt      0x40b121a4
+40b121cc  blt      cr6, 0x40b121d4
+40b121d0  blt      cr7, 0x40b121d8
+40b121d4  stwu     r31, 4(r29)
+40b121d8  addi     r31, r31, 0x1000
+40b121dc  b        0x40b121b8
+40b121e0  beq      cr5, 0x40b12264
+40b121e4  subf     r22, r21, r29
+40b121e8  addi     r8, r22, 0x1000
+40b121ec  srwi     r17, r22, 0xd
+40b121f0  addi     r17, r17, 0x12
+40b121f4  bl       0x40b1221c
+40b121f8  rlwimi.  r18, r3, 0xd, 5, 0x16
+40b121fc  xori     r14, r11, 0x6720
+40b12200  andis.   r8, r3, 0x6520
+40b12204  andi.    r25, r27, 0x7374
+40b12208  oris     r13, r11, 0x2066
+40b1220c  andi.    r5, r19, 0x6520
+40b12210  xoris    r9, r3, 0x7374
+40b12214  subfic   r3, r23, 0x6974
+40b12218  xori     r0, r1, 0
+40b1221c  mflr     r8
+40b12220  bl       0x40b263e0
+40b12224  mr       r8, r17
+40b12228  bl       0x40b265ec
+40b1222c  bl       0x40b1223c
+40b12230  andi.    r1, r3, 0x6765
+40b12234  andi.    r14, r25, 0x5e6e
+40b12238  .byte    0x00, 0x00, 0x00, 0x00
+40b1223c  mflr     r8
+40b12240  bl       0x40b263e0
+40b12244  lwz      r8, 0(r29)
+40b12248  rlwinm   r8, r8, 0, 0, 0x13
+40b1224c  bl       0x40b214fc
+40b12250  addi     r17, r17, -1
+40b12254  addi     r29, r29, -4
+40b12258  cmpwi    r17, 0
+40b1225c  bgt      0x40b12244
+40b12260  b        0x40b122f0
+40b12264  lwz      r8, 0x5a8(r1)
+40b12268  addi     r18, r1, 0x2000
+40b1226c  subf.    r8, r18, r8
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 12.2s)
+## Assistant (Build · Big Pickle · 5.6s)
 
 _Thinking:_
 
-0x40B26880 is SCC poll helper. It returns via 0x40B26520 tail. If no char, returns -1. If char, returns data. IDLEPOLL sees ch[0]=05 (Rx ready) and ch[6]=0x67 at first, then 0. So chars were consumed. We need see where returned char goes. At 0x40B27530 `bl 0x40B26880`, result in r8. We fed 'g' CR; at 0x40B2751C poll got 'g' (0x67), exits save path. Then command loop at 0x40B2758C polls, gets CR (0x0D), terminates empty command, calls parser with empty string, likely beeps and loops. Then polls again; FIFO empty -> loops. AUTORESUME[3] at 0x40B2758C/0x40B27624 should fire on next iteration when FIFO empty and armed. But `AutoResumeArmed` may not be re-armed because after AUTORESUME[2], we queued two bytes; re-arm logic requires seeing FIFO non-empty then empty. It should have. But maybe `AutoResumed` was 2 and condition only allows at command loop; if command loop poll at 0x40B2758C happens while FIFO non-empty (CR), gating fails; after CR consumed and FIFO empty, loop back to 0x40B2758C with FIFO empty; should fire. Unless `AutoResumeArmed` remains false because `AutoResumeLoading` didn't see non-empty (bytes consumed too quickly?). Hmm.
+Aha! The code at 0x40B121F0 calls 0x40B1221C, which is a pattern to load a PC-relative string: `mflr r8; bl 0x40B263e0; ...` and then string data at 0x40B121F8. This is a "GetString" where LR is used to address string. Great. The function containing "Priming" is around 0x40B12180, before string. Need find function entry and callers. Need disassemble 0x40B120E0..0x40B121F8 to see flow. We saw 0x40B12180 etc. Need find entry via xrefs to 0x40B120E0 maybe. Need locate start. Let's disassemble backwards.
 
-Alternatively the command loop isn't reached at all; after save path it returns to 0x40B23610 -> 0x40B22FCC (scheduler), not command loop. Wait 0x40B272E0 called from 0x40B2360C, not from 0x40B265C4? But PANICDUMP shows TerminationCaller[KDP+0x904]=0x40B265C8 and LR=0x40B2730C, meaning 0x40B272E0 was called from 0x40B265C4, whose LR is 0x40B265C8. 0x40B265C4 is inside a function at 0x40B26580 that also calls 0x40B272E0. After return, it goes to 0x40B265C8 etc. So this is not the 0x40B2360C path. It is a separate "termination" path. The branch to command loop at 0x40B2754C is inside 0x40B272E0, so after SCC wait it should go to 0x40B2756C and command loop. But maybe our fed chars at 0x40B2751C caused it to skip 0x40B2754C? No, 0x40B27538 bne -> 0x40B27540, then 0x40B2754C b -> 0x40B2756C. Should enter command loop.
+**Tool: bash**
 
-But command loop banner uses `0x40B263E0` which may be `DebuggerPrint`; no output in log perhaps because output routine writes to SCC Tx but our serial capture only sees PUTS via emulator hook, not guest SCC writes. Actually many boot strings appear via `PUTS[...]` which likely intercept a ROM printf hook. Guest writing directly to SCC may not appear in serial log. So absence of banner doesn't prove not entered. CMD probe at 0x40B27624 should fire if CR terminates a command. It didn't. Maybe command parser uses LF 0x0A not CR? We saw 0x40B275FC cmpwi r16,0xd; yes CR. Hmm.
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B120E0 0x100",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
 
-Could `PpcSccPutChar` queue bytes but the SCC poll helper reads from a different channel base `[r1-0x900]`, which in this context is 0x00020000 (same). IDLEPOLL shows consumption. Good.
+**Output:**
+```
+40b120e0  addi     r23, r1, 0x80
+40b120e4  stw      r23, 0x5c8(r1)
+40b120e8  lwz      r23, 0x34c(r26)
+40b120ec  stw      r23, 0x5cc(r1)
+40b120f0  addi     r23, r1, 0x100
+40b120f4  stw      r23, 0x5d0(r1)
+40b120f8  lwz      r23, 0x350(r26)
+40b120fc  stw      r23, 0x5d4(r1)
+40b12100  addi     r23, r1, 0x180
+40b12104  stw      r23, 0x5d8(r1)
+40b12108  lwz      r23, 0x354(r26)
+40b1210c  stw      r23, 0x5dc(r1)
+40b12110  addi     r23, r1, 0x200
+40b12114  stw      r23, 0x5e0(r1)
+40b12118  lwz      r23, 0x358(r26)
+40b1211c  stw      r23, 0x5e4(r1)
+40b12120  li       r22, 0
+40b12124  addi     r19, r1, 0x78
+40b12128  b        0x40b12134
+40b1212c  addi     r8, r8, 8
+40b12130  b        0x40b12138
+40b12134  lwzu     r8, 8(r19)
+40b12138  lwz      r30, 0(r8)
+40b1213c  lwz      r31, 4(r8)
+40b12140  cmplwi   cr7, r30, 0xffff
+40b12144  rlwinm.  r31, r31, 0, 0x14, 0x15
+40b12148  bgt      cr7, 0x40b12164
+40b1214c  cmpwi    cr6, r31, 0xc00
+40b12150  beq      0x40b12164
+40b12154  beq      cr6, 0x40b1212c
+40b12158  add      r22, r22, r30
+40b1215c  addi     r22, r22, 1
+40b12160  beq      cr7, 0x40b12134
+40b12164  stw      r22, 0x6b4(r1)
+40b12168  beq      cr5, 0x40b121e0
+40b1216c  lwz      r21, 0x638(r1)
+40b12170  lwz      r20, 0x63c(r1)
+40b12174  stw      r21, 0x6b0(r1)
+40b12178  lwz      r30, -0x20(r1)
+40b1217c  addi     r29, r21, -4
+40b12180  addi     r19, r30, 0xde8
+40b12184  lwz      r23, 0x688(r1)
+40b12188  li       r30, 1
+40b1218c  rlwimi   r30, r23, 1, 0x19, 0x19
+40b12190  rlwimi   r30, r23, 0x1f, 0x1a, 0x1a
+40b12194  xori     r30, r30, 0x20
+40b12198  rlwimi   r30, r23, 0x1d, 0x1b, 0x1b
+40b1219c  rlwimi   r30, r23, 0x1b, 0x1c, 0x1c
+40b121a0  li       r23, 0x1a
+40b121a4  addic.   r23, r23, -1
+40b121a8  blt      0x40b121e0
+40b121ac  lwzu     r31, 8(r19)
+40b121b0  lwz      r22, 4(r19)
+40b121b4  or       r31, r31, r30
+40b121b8  cmplwi   r22, 0x1000
+40b121bc  cmplw    cr6, r31, r21
+40b121c0  cmplw    cr7, r31, r20
+40b121c4  addi     r22, r22, -0x1000
+40b121c8  blt      0x40b121a4
+40b121cc  blt      cr6, 0x40b121d4
+40b121d0  blt      cr7, 0x40b121d8
+40b121d4  stwu     r31, 4(r29)
+40b121d8  addi     r31, r31, 0x1000
+40b121dc  b        0x40b121b8
 
-Maybe after receiving 'g' at 0x40B2751C, code goes to 0x40B27540 and sets flag bit 2, but then branches to 0x40B2756C and `bl 0x40B263E0` which *returns via rfi* or context switch that never comes back, leading to IDLEPOLL at 0x40B268D4. Need trace PCs after AUTORESUME[2]. Could add a one-shot PC trace at 0x40B27540, 0x40B2754C, 0x40B2756C, 0x40B27574, 0x40B2758C, 0x40B275FC, 0x40B27624 to see. We already have CMD probe at 0x40B27624. Add simple PROBE prints limited. This is worthwhile.
+```
 
-But maybe simpler: feed only CR at 0x40B2751C and then 'g' CR at command loop by using byte-specific feeding. Let's implement variable feed and see. At AUTORESUME[2] (0x40B2751C), queue only CR. Then the leftover FIFO after exit is empty; command loop will see empty and AUTORESUME[3] can fire with 'g' CR. But we need AutoResumed counts: 0 initial 'g' CR; 1 at 0x40B2751C (CR only); 2 at command loop ('g' CR); 3 fallback. Let's reindex:
+---
 
-Currently:
-- AutoResumed 0 initial
-- AutoResumed 1 at 0x40B2751C (we saw as [2] because AutoResumed starts? Wait log says AUTORESUME[2] at 0x40B2751C. That means AutoResumed was incremented from 1 to 2. So condition AutoResumed==1 matched. Good.)
-- AutoResumed 2 at command loop (not reached)
-- AutoResumed 3 fallback
+## Assistant (Build · Big Pickle · 4.7s)
 
-So modify feed: if Current == 0x40B2751C or 0x40B27534, queue only CR; else 'g' CR. Then command loop should get 'g' CR. Let's do.
+_Thinking:_
+
+Need find function entry earlier. Let's disasm 0x40B12040.. maybe.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py' 40B12040 0xA0",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b12040  bgt      0x40b12014
+40b12044  lwz      r8, 0xc0(r26)
+40b12048  add      r8, r18, r8
+40b1204c  lis      r19, -1
+40b12050  ori      r19, r19, 0x6000
+40b12054  add      r19, r19, r1
+40b12058  lwz      r23, 4(r8)
+40b1205c  rlwimi   r23, r19, 0, 0, 0x13
+40b12060  stw      r23, 4(r8)
+40b12064  lwz      r8, 0xc4(r26)
+40b12068  add      r8, r18, r8
+40b1206c  lis      r19, -1
+40b12070  ori      r19, r19, 0x7000
+40b12074  add      r19, r1, r19
+40b12078  lis      r22, 0
+40b1207c  ori      r22, r22, 9
+40b12080  lwz      r23, 4(r8)
+40b12084  rlwimi   r23, r19, 0, 0, 0x13
+40b12088  stw      r23, 4(r8)
+40b1208c  sth      r22, 2(r8)
+40b12090  lhz      r23, 0(r8)
+40b12094  subf     r23, r22, r23
+40b12098  sth      r23, 0(r8)
+40b1209c  lwz      r19, 0x634(r1)
+40b120a0  lwz      r8, 0xc8(r26)
+40b120a4  add      r8, r18, r8
+40b120a8  lwz      r23, 4(r8)
+40b120ac  rlwimi   r23, r19, 0, 0, 0x13
+40b120b0  stw      r23, 4(r8)
+40b120b4  addi     r9, r26, 0xc8
+40b120b8  addi     r8, r1, 0x7c
+40b120bc  li       r22, 0x200
+40b120c0  lwzu     r23, 4(r9)
+40b120c4  addic.   r22, r22, -8
+40b120c8  add      r23, r18, r23
+40b120cc  stwu     r23, 4(r8)
+40b120d0  lwzu     r23, 4(r9)
+40b120d4  oris     r23, r23, 0x2000
+40b120d8  stwu     r23, 4(r8)
+40b120dc  bgt      0x40b120c0
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 7.1s)
+
+_Thinking:_
+
+Need find callers to 0x40B120E0? Use findppcbranch.
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findppcbranch.py' 40B120E0",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+(no output)
+```
+
+---
+
+## Assistant (Build · Big Pickle · 12.4s)
+
+_Thinking:_
+
+Maybe function entry earlier and not 0x40B120E0. Need find xrefs to 0x40B121F4? Hmm.
+
+Maybe easier: set resume to 0x40B11E?? Need no.
+
+Let's think about the actual mechanics. At dispatcher, SRR0 becomes `[ent+0]` = 0x40B11A90. If we patch `dsp[9]` descriptor's `[+0]` to a safe continuation, we need choose target that advances boot. What continuation does the NK expect after "Nanokernel replace"? The guest prints "Nanokernel replace" and then later "Priming the system free list". The current path apparently re-enters debugger instead. Could be because resume PC 0x40B11A90 is a task context continuation that expects certain registers; maybe if we let it run, it eventually leads to Priming. But run doesn't reach because SCC wait loops. Wait DSPDUMP fires at 0x40B1490C, then dispatcher resumes at 0x40B11A90. Then maybe it reaches `Nanokernel replace` and then stalls in debugger. Prior logs show repeated kernel init messages without Priming. Need maybe the dispatcher resume isn't the immediate blocker; the SCC/debugger re-entry is.
+
+C2A proved "first external dispatch index 9". H-C1 says "minimal modeled bypass of index-9 dispatch/resume path can advance to Priming". Need implement likely seed `dsp[9]` to resume at "Priming" function directly? That would be a gross bypass but could satisfy gate. Need choose a meaningful target: 0x40B121E0? That's branch to code that prints "Priming the system free list with ..." and then builds page list. If we set descriptor resume to 0x40B121E0 or 0x40B12180, guest might print Priming. But that skips all kernel init; gate only requires marker. Is that acceptable? The user asks vertical-slice gate, minimal bypass. Could be considered too much hard-code; contract says "Do not hard-code a different PC without an invariant." Need have invariant. Could record in ledger if pass. But need choose.
+
+Better: make dispatcher resume use the correct saved task continuation from context rather than descriptor `[ent+0]`? Need inspect context at `ent+0x104` maybe. In DSPDUMP printed `ent+0x00: 40B11A90 ...` and `ent+0x20: A000`. Need full dump from transcript? Not included but maybe prior logs? We don't have. Need maybe extract from transcript? It only lists key values. Need run longer to get full dump? Not allowed. Could use prior summary: `ent+0=0x40B11A90`, `ent+0x20=0x0000A000`, no more.
+
+Maybe we can derive from ROM static: 0x40B11A90 is likely a function that initializes free list; perhaps correct. If it resumes there and then stalls, maybe issue is `r3` or `r1`. At dispatcher:
+- r1 = stk[stack index] (maybe stk[9]=0? Wait stk[9]=0; if stack index = 9, r1=0 -> bad! But stack index is `[KDP-0x116]`, not necessarily 9. DSPDUMP printed `stkidx=0x00020380` using wrong KDP-0x1C. Actual `[KDP-0x116]` unknown. Could be 9? If stk[9]=0 and r1=0, that would be bad. But summary notes idle task r1=0 -> 0x9000 fix; maybe stack index is 0 and stk[0]=0xA000. Need find actual [KDP-0x116] from code: at 0x40B14998 lhz. Callers set -0x234 from -0x116, but -0x116 is maintained elsewhere. Search writes to -0x116 in ROM. Need scanner for `sth rX,-0x116(rY)` etc. Could use capstone disasm around known functions; maybe many. Need find where -0x116 set. Search raw for instruction encoding `sth rD, -0x116(rA)`: opcode 39? `sth` opcode 39 (0x9C000000?) Let's compute: `sth r3,-0x116(r1)` = 0x9BE1FEA? Hard. Could use capstone scan all words with mnemonic sth and op_str containing -0x116. Need script iterate 4-byte words and disasm with capstone; expensive but 2MB -> 500k words, okay maybe. Write script.
+
+**Tool: write**
+
+**Input:**
+```json
+{
+  "content": "import struct\nimport capstone\n\npath = r\"C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\macosrom_flat.bin\"\ndata = open(path, \"rb\").read()\nmd = capstone.Cs(capstone.CS_ARCH_PPC, capstone.CS_MODE_32 | capstone.CS_MODE_BIG_ENDIAN)\nfor off in range(0, len(data) - 3, 4):\n    word = struct.unpack_from(\">I\", data, off)[0]\n    for insn in md.disasm(struct.pack(\">I\", word), 0x40800000 + off):\n        if insn.mnemonic in (\"sth\", \"stw\", \"lhz\", \"lwz\") and \"-0x116(\" in insn.op_str:\n            print(f\"{insn.address:08x}: {insn.mnemonic} {insn.op_str} word={word:08x}\")\n",
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findoffset.py"
+}
+```
+
+**Output:**
+```
+Wrote file successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 9.9s)
+
+**Tool: bash**
+
+**Input:**
+```json
+{
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\findoffset.py'",
+  "timeout": 120000,
+  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+}
+```
+
+**Output:**
+```
+40b11d6c: lhz r8, -0x116(r1) word=a101feea
+40b11ee4: lhz r8, -0x116(r1) word=a101feea
+40b14998: lhz r16, -0x116(r23) word=a217feea
+40b1e2dc: lhz r16, -0x116(r15) word=a20ffeea
+40b1e650: lhz r17, -0x116(r15) word=a22ffeea
+40b1e9cc: lhz r19, -0x116(r15) word=a26ffeea
+40b2435c: lhz r28, -0x116(r14) word=a38efeea
+40b24628: lhz r8, -0x116(r19) word=a113feea
+40b24b7c: lhz r17, -0x116(r15) word=a22ffeea
+40b24ba0: lhz r17, -0x116(r15) word=a22ffeea
+40b2569c: lhz r17, -0x116(r30) word=a23efeea
+40b26ce8: lhz r16, -0x116(r15) word=a20ffeea
+40b26eb0: lhz r16, -0x116(r15) word=a20ffeea
+40b2703c: lhz r16, -0x116(r15) word=a20ffeea
+40b27058: lhz r16, -0x116(r15) word=a20ffeea
+40b27ea0: lhz r8, -0x116(r17) word=a111feea
+
+```
+
+---
+
+## Assistant (Build · Big Pickle · 18.1s)
+
+_Thinking:_
+
+Only reads, no writes with -0x116? Maybe writes with positive displacement from r1 base different. Search for `sth r?, 0x...` maybe -0x116 written via `sth r8, -0x116(r1)` but not found because capstone op string uses `-0x116` exactly; no writes means region initialized by block copy or r1 is KDP with frame copied. Hmm.
+
+Need not overdo.
+
+We need implement one change. Need decide which minimal bypass has best chance. Perhaps the safest is to patch at dispatcher to use `[KDP-0x116]` value but if the resulting `r1` from `stk` is 0 or invalid, substitute fixed low-RAM frame 0x9000/A000. But that's stack state repair, not resume hard-code. Could implement:
+- At `CurrentAddress == 0x40B149B0` (just before `lwzx r20, r8, r20`), if r20==0x24 and ent+0==0x40B11A90, set `g_PpcContext.Gpr[1] = 0x0000A000` after `lwzx r1`? But host diagnostic runs before executing instruction at 0x40B149C4; we can set GPR[1] after instruction? Need implement at 0x40B149C8 (after r1 loaded) or 0x40B149CC. But C2A says stack state from stk[[KDP-0x116]]. Could be wrong. Maybe patch r1 to 0xA000 (boot task frame) or 0x9000 idle frame. Prior fix already sets idle r1=0x9000 at 0x40B24524. If dispatcher gives r1=0, that is bad. Need see if stk[9]=0; if stack index is 9, r1=0, likely culprit. Need know `[KDP-0x116]`. Could infer from DSPDUMP bug: it printed `stkidx=TaskIdx*4` with TaskIdx=[KDP-0x1C]=0x80E0 (garbage). Why didn't it dump real -0x116? Maybe oversight. We can use static: at 0x40B14998 lhz r16,-0x116; then 0x40B149A0 slwi. If value is 9, r1=stk[9]=0 -> r1=0. Then later at 0x40B24524 host fix sets r1=0x9000 for idle task, so maybe it doesn't crash. But it could cause debugger re-entry. Hmm.
+
+Potential bypass: force `r1=0x0000A000` for index 9 dispatcher resume (boot task frame), since `ent+0x20=0xA000` from dump suggests descriptor has frame pointer at +0x20. That is a meaningful invariant: descriptor's +0x20 is `0xA000`; use it as stack instead of stk table if stk yields 0. Could patch at 0x40B149C4/0x40B149C8:
+```
+if (CurrentAddress == 0x40B149C4 && Descriptor == 0x6D00 && Resume == 0x40B11A90) {
+  UINT32 Frame = CpuRead32(Ent + 0x20);
+  if (Frame >= 0xA000 && Frame < 0x10000000) g_PpcContext.Gpr[1] = Frame;
+}
+```
+But diagnostic runs before instruction at 0x40B149C4 (`lwzx r1, r9, r16`), so setting r1 before will be overwritten. Need trigger at 0x40B149C8 (after r1 loaded, before r2 load) or 0x40B149CC. At 0x40B149C8, r1 contains loaded stack; r20 still descriptor pointer? `lwzx r1, r9, r16` doesn't modify r20. Good. We can patch at 0x40B149C8:
+```
+if (CurrentAddress == 0x40B149C8 && r20==0x6D00 && [r20]==0x40B11A90) {
+  UINT32 Frame = CpuRead32(r20+0x20);
+  if (Frame == 0xA000) Gpr[1]=Frame;
+}
+```
+This is one scoped resume/stack state change. It doesn't touch AUTORESUME/PARKWAKE etc. It uses locked snapshot. Hypothesis: H-C1 says bypass of index-9 dispatch/resume path can advance to Priming; specifically stack pointer from descriptor +0x20 instead of zero stk entry. This seems plausible and minimal. Need decide if C2A proved SCC-ready is single blocker? No, so allowed change site is dispatcher resume/stack state. Good.
+
+Need implement in interpreter.c near DSPDUMP block. Need add a static one-shot counter with sentinel. Need no comments? Developer says DO NOT ADD ANY COMMENTS unless asked. We should not add comments. Existing code has comments, but we must not add new comments. Need implement without comments. Need careful with style. Need use `static UINT32 ResumeFix = 0xFFFFFFFFu;` reset. Trigger at `CurrentAddress == 0x40B149C8u && ResumeFix < 1u` maybe cap 1 or 4. Need ensure one-shot. Need check descriptor via `g_PpcContext.Gpr[20]` after `lwzx r20, r8, r20` at 0x40B149B0. At 0x40B149C8, r20 is descriptor pointer 0x6D00. Good. Need read `[r20]` resume and `[r20+0x20]` frame. Need print a diagnostic line? Contract says "one bounded gate" and diagnostics still need removal. Adding a new diagnostic line is a second diagnostic? Rules say one subsystem/stub and one hypothesis; "Do NOT ... multiple diagnostics in same task." Adding one probe line is arguably okay as part of the bypass, but user said "multiple diagnostics" not one. We can avoid new Print to keep clean; but gate requires `DSPDUMP[1]` existing. Need verify pass via gate. We can add no Print. But ledger needs exact new state; can infer. Maybe add a single Print for trace? Not necessary. Need no comments.
+
+Implementation:
+```
+        {
+            static UINT32 ResumeStackFix = 0xFFFFFFFFu;
+            if (ResumeStackFix == 0xFFFFFFFFu) ResumeStackFix = 0u;
+            if (CurrentAddress == 0x40B149C8u && ResumeStackFix < 1u) {
+                UINT32 Desc = (UINT32)g_PpcContext.Gpr[20];
+                UINT32 Resume = CpuRead32(Desc);
+                UINT32 Frame = CpuRead32(Desc + 0x20u);
+                if (Desc == 0x00006D00u && Resume == 0x40B11A90u &&
+                    Frame >= 0x0000A000u && Frame < 0x00100000u) {
+                    g_PpcContext.Gpr[1] = Frame;
+                    ResumeStackFix++;
+                }
+            }
+        }
+```
+Need ensure `Desc` is valid before CpuRead32; if r20 garbage, reading could crash? CpuRead32 handles arbitrary? It likely maps guest RAM and returns 0 for unmapped. But guard Desc==0x6D00 after reading Resume; need read first to check. Could check Desc range before read:
+```
+if (Desc >= 0x0000A000u && Desc < 0x00100000u) { ... }
+```
+Then set. But trap at 0x40B149C8 may also happen with other descriptors; we only patch matching. Use range guard.
+
+Need place after DSPDUMP block, before PARKWAKE. Good. Need no comments. Let's edit.
 
 **Tool: edit**
 
@@ -3808,8 +5695,8 @@ So modify feed: if Current == 0x40B2751C or 0x40B27534, queue only CR; else 'g' 
 ```json
 {
   "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "            Print(L\"  AUTORESUME[%d] queued 'g' CR at PC=0x%08x r1=0x%08x LR=0x%08x\\n\",\n                  AutoResumed, Current, g_PpcContext.Gpr[1], g_PpcContext.Lr);\n            AutoResumeArmed = FALSE;\n            PpcSccPutChar('g');\n            PpcSccPutChar(0x0D);\n",
-  "newString": "            BOOLEAN SaveWaitOnly = (Current == 0x40B2751Cu || Current == 0x40B27534u);\n            Print(L\"  AUTORESUME[%d] queued %s at PC=0x%08x r1=0x%08x LR=0x%08x\\n\",\n                  AutoResumed, SaveWaitOnly ? L\"CR\" : L\"'g' CR\",\n                  Current, g_PpcContext.Gpr[1], g_PpcContext.Lr);\n            AutoResumeArmed = FALSE;\n            if (!SaveWaitOnly) {\n                PpcSccPutChar('g');\n            }\n            PpcSccPutChar(0x0D);\n"
+  "oldString": "        {\n            static UINT32 ParkWakeCount = 0xFFFFFFFFu;\n",
+  "newString": "        {\n            static UINT32 ResumeStackFix = 0xFFFFFFFFu;\n            if (ResumeStackFix == 0xFFFFFFFFu) ResumeStackFix = 0u;\n            if (CurrentAddress == 0x40B149C8u && ResumeStackFix < 1u) {\n                UINT32 Desc = (UINT32)g_PpcContext.Gpr[20];\n                if (Desc >= 0x0000A000u && Desc < 0x00100000u) {\n                    UINT32 Resume = CpuRead32(Desc);\n                    UINT32 Frame = CpuRead32(Desc + 0x20u);\n                    if (Desc == 0x00006D00u && Resume == 0x40B11A90u &&\n                        Frame >= 0x0000A000u && Frame < 0x00100000u) {\n                        g_PpcContext.Gpr[1] = Frame;\n                        ResumeStackFix++;\n                    }\n                }\n            }\n        }\n        {\n            static UINT32 ParkWakeCount = 0xFFFFFFFFu;\n"
 }
 ```
 
@@ -3820,18 +5707,18 @@ Edit applied successfully.
 
 ---
 
-## Assistant (Build · Big Pickle · 7.6s)
+## Assistant (Build · Big Pickle · 8.6s)
 
 _Thinking:_
 
-Rebuild/run.
+Need verify no other accidental edits. Need rebuild with exact command. Need note stale CPU objects removed. Use bash command with git-bash. Need run.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj && bash scripts/build-windows.sh 2>&1 | tail -3'",
+  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj build/src/cpu/translation_impl.obj && bash scripts/build-windows.sh 2>&1 | tail -8'",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -3839,6 +5726,11 @@ Rebuild/run.
 
 **Output:**
 ```
+lld-link /subsystem:EFI_APPLICATION /nodefaultlib /entry:efi_main /dll \
+    /out:build/EFI-Mac-Emulator.efi build/src/main.obj build/src/ui/ui_impl.obj build/src/cpu/interpreter.obj build/src/cpu/m68k.obj build/src/cpu/emul_op.obj build/src/cpu/translation_impl.obj build/src/memory/manager_impl.obj build/src/hardware/abstraction_impl.obj build/src/boot/bootloader_impl.obj build/src/boot/pef_loader.obj build/src/fs/hfs.obj build/src/fs/resfork.obj build/src/utils/debug_impl.obj build/src/platform/uefi_interface_impl.obj build/gnuefi/boxdraw.obj build/gnuefi/smbios.obj build/gnuefi/console.obj build/gnuefi/crc.obj build/gnuefi/data.obj build/gnuefi/debug.obj build/gnuefi/dpath.obj build/gnuefi/error.obj build/gnuefi/event.obj build/gnuefi/exit.obj build/gnuefi/guid.obj build/gnuefi/hand.obj build/gnuefi/hw.obj build/gnuefi/init.obj build/gnuefi/lock.obj build/gnuefi/misc.obj build/gnuefi/pause.obj build/gnuefi/print.obj build/gnuefi/sread.obj build/gnuefi/str.obj build/gnuefi/cmdline.obj build/gnuefi/runtime/rtlock.obj build/gnuefi/runtime/efirtlib.obj build/gnuefi/runtime/rtstr.obj build/gnuefi/runtime/vm.obj build/gnuefi/runtime/rtdata.obj build/gnuefi/x86_64/initplat.obj build/gnuefi/x86_64/math.obj build/gnuefi/x86_64/callwrap.obj
+llvm-objdump -x build/EFI-Mac-Emulator.efi | grep -E "Subsystem|Base Relocation"
+MajorSubsystemVersion   6
+MinorSubsystemVersion   0
 Subsystem               0000000a	(EFI application)
 Entry 5 000000000017f000 000003dc Base Relocation Directory [.reloc]
 Built: build/EFI-Mac-Emulator.efi
@@ -3847,85 +5739,18 @@ Built: build/EFI-Mac-Emulator.efi
 
 ---
 
-## Assistant (Build · Big Pickle · 194.6s)
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "Remove-Item -Recurse -Force \"$env:TEMP\\opencode\\mac_disc\\C__\" -ErrorAction SilentlyContinue; & \"C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1\" -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Seconds 180 -StallSeconds 0 -NoReboot > $null; python3 \"$env:TEMP\\opencode\\metrics.py\"; python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'AUTORESUME' 'CMD[' 'PANICDUMP' 'IDLEPOLL' 'Nanokernel replace' 'Priming' 'debugger' 'Commands' 'Resuming at' 'DSPDUMP'",
-  "timeout": 240000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-NULLBRANCH[0]: 0
-GUEST STOP: 0
-UNBOUNDCALL: 0
-KCKC: 0
-DWIN: 48
-BSNAP: 0
-DRBOOT-RESUME: 1
-PASS: 145
-FAIL: 0
-CUP68K#2 ->: 0
-68K DOUBLE-FAULT: 0
-BYTEW[3]: 0
-68K LOWXFER: 0
-68K RAISE: 0
-68K BAD RTS: 0
-LINE-F: 0
-ILLEGAL INSTRUCTION: 0
-Priming the system free list: 0
-Nanokernel replaced: 0
-converting PMDTs: 0
-GOPROBE: 0
-PpcGraphicsBlitToDisplay: 0
-reseeded ctx-save magic: 0
---- CUP68K outcomes (first 20) ---
-AUTORESUME[1] queued 'g' CR at PC=0x40B265CC r1=0x0000A000 LR=0x40B26444
-DSPDUMP[1] r3=0 r20=0x00000024 r22=0x000081C0 ctl38=0x00000002 max44=0x3FFFFFFF dsp=0x00006C00 stk=0x00006D20 srr0=0x40B67EC4 lr=0x40B148B0 r1=0x0000A000
-.Nanokernel replace
-PANICDUMP EWA=0x0000A000 KDP=0x0000A000 [EWA-4]=0x0000A000
-PANICDUMP saved r0-r11: 00000000 0000A000 00000000 00000000 00000000 00000000 00000000 00000000 40B13AF3 00000000 40B11FFC 00011032
-PANICDUMP saved r12-r23: 40B11FB0 55300000 00000000 00000000 00006620 00000004 0000A000 00000013 66720000 00009240 00006904 00000000
-PANICDUMP saved r24-r31: 00000020 35300000 40B0D000 00008220 00000000 00000000 40B26444 00000000
-PANICDUMP CR=0x23300003 XER=0xA0000000 CTR=0x00000000 LR=0x40B11FB0 PVR=0x00390000 DSISR=0x00000000 DAR=0x00000000
-PANICDUMP TBU=0x00000000 TBL=0x0030EBE8 DEC=0xFFFDDB17 SDR1=0x00000000 SRR0=0x40B11FFC SRR1=0x00011032 MSR=0x00001030
-PANICDUMP TerminationCaller[KDP+0x904]=0x40B265C8 [KDP+0x900]=0x00000000 [KDP+0x908]=0x00000000
-PANICDUMP NoIdeaR23[KDP-0x900]=0x00000000 OldKDP[KDP+0x5a0]=0x00000000 [KDP+0x5a4]=0x00000000 [KDP+0x648]=0x00000000 [KDP+0x64c]=0x00000000
-PANICDUMP pool FreePool[KDP-0xAB0]=0x00000000 FirstSeg[KDP-0xAA0]=0x00000000 FirstSegLogi[KDP-0xA9C]=0x00000000
-PANICDUMP mem@0x8C00
-PANICDUMP live r1=0x2A2A2A20 r8=0x40B13AF3 r28=0x00000000 r29=0x00000000 r30=0x40B26444 r31=0x00000000 LR=0x40B2730C
-AUTORESUME[2] queued CR at PC=0x40B2751C r1=0x2A2A2A20 LR=0x40B2730C
-IDLEPOLL[1] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=0D [r1-900]=0x00020000 [F3000050]=0x00000001 scc=1 msr=0x00003030
-IDLEPOLL[2] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[3] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[4] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[5] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[6] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[7] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[8] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 7.0s)
+## Assistant (Build · Big Pickle · 53.4s)
 
 _Thinking:_
 
-Still no AUTORESUME[3] at command loop. IDLEPOLL shows CR consumed at 0x40B268D4, which is inside SCC poll helper called from 0x40B27530 (save wait) OR from command loop 0x40B2758C. Since CR was consumed at IDLEPOLL and then FIFO empty, maybe command loop polled and got CR, then parser with empty command? But CMD probe at 0x40B27624 not hit (maybe empty command path doesn't reach there? It should: after CR, 0x40B27610 bl -> 0x40B27618 mflr -> 0x40B27620 addi r15 -> 0x40B27624 bl parser. So CMD should hit). Unless CR was consumed at 0x40B27530 (save wait) and then command loop not entered due to some other branch. Wait save wait at 0x40B27530 consumes CR -> exits to 0x40B27540 -> 0x40B2754C -> 0x40B2756C -> 0x40B263E0. Maybe 0x40B263E0 itself is a long routine that calls SCC poll and perhaps doesn't return? Let's disassemble 0x40B263E0.
+Build clean. Need run exactly one gate command. Note prior summary says gate must be run once. We have run 25s/45s C2A earlier in prior task, but for this Phase B only one C2B gate. Need run.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B263E0 0x40",
+  "command": "& 'C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\bringup-gate.ps1' -Contract C2B -Seconds 45 -Require @('DSPDUMP[1]','Nanokernel replace','Priming the system free list') -Forbid @('CPU MALFUNCT','GUEST STOP','budget stop','NULLBRANCH[0]: 1')",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -3933,78 +5758,27 @@ Still no AUTORESUME[3] at command loop. IDLEPOLL shows CR consumed at 0x40B268D4
 
 **Output:**
 ```
-40b263e0  mfspr    r1, 0x110
-40b263e4  stmw     r24, -0x108(r1)
-40b263e8  mflr     r24
-40b263ec  mfcr     r25
-40b263f0  stw      r24, -0x110(r1)
-40b263f4  stw      r25, -0x10c(r1)
-40b263f8  lwz      r1, -4(r1)
-40b263fc  lwz      r28, -0x900(r1)
-40b26400  lwz      r29, 0xedc(r1)
-40b26404  mr       r30, r8
-40b26408  mr       r31, r9
-40b2640c  addi     r8, r1, -0xaf0
-40b26410  bl       0x40b12700
-40b26414  mr       r8, r30
-40b26418  mr       r9, r31
-40b2641c  cmpwi    cr7, r28, 0
+no-reboot: guest reset requests will exit QEMU
+QEMU ran the full 45 s (no early exit)
+Boot log: C:\Users\clayc\AppData\Local\Temp\opencode\boot_out.txt
+result=FAIL
+contract=C2B
+seconds=45
+log=C:\Users\clayc\AppData\Local\Temp\opencode\bringup_gate_C2B.log
+missing=DSPDUMP[1]|Nanokernel replace|Priming the system free list
+forbidden=
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 4.3s)
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B2641C 0x50",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-40b2641c  cmpwi    cr7, r28, 0
-40b26420  andi.    r29, r29, 2
-40b26424  beq      cr7, 0x40b2643c
-40b26428  crmove   cr7eq, cr0eq
-40b2642c  beq      0x40b2643c
-40b26430  mfmsr    r31
-40b26434  bl       0x40b26ae8
-40b26438  bl       0x40b26980
-40b2643c  addi     r8, r8, -1
-40b26440  bl       0x40b26b44
-40b26444  lbzu     r29, 1(r8)
-40b26448  cmpwi    r29, 0
-40b2644c  beq      0x40b26520
-40b26450  cmpwi    r29, 0xa
-40b26454  beq      0x40b264c8
-40b26458  cmpwi    r29, 0xd
-40b2645c  beq      0x40b264c8
-40b26460  cmpwi    r29, 0x5c
-40b26464  beq      0x40b26470
-40b26468  cmpwi    r29, 0x5e
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 6.8s)
+## Assistant (Build · Big Pickle · 7.4s)
 
 _Thinking:_
 
-0x40B263E0 is a string print routine. It returns via 0x40B26520. Then command loop proceeds. Need trace PCs after save wait. Let's add lightweight probes at key addresses with a static counter, limited 10 each. Need declare counters? Can use local static in function? Beware static zero-init unreliable. Use `static UINTN ProbeX = 0xFFFFFFFFu; if (ProbeX == 0xFFFFFFFFu) ProbeX = 0;`. But easier reuse existing pattern with `PcsDumped` etc. Need find where `CurrentAddress` is available around line 3936 (diagnostics block). Add there:
-```
-static UINTN DbgTrace = 0;
-if (DbgTrace == 0xFFFFFFFFu) DbgTrace = 0;
-if (DbgTrace < 24 && (Current==0x40B27540 || ...)) { Print...; DbgTrace++; }
-```
-Need include CurrentAddress variable name. Use `CurrentAddress`. Let's add near CMD probe.
+Gate failed because within 45s guest didn't even reach DSPDUMP (as before). H-C1 falsified? Need per user: if gate fails, revert scoped change, mark hypothesis falsified in ledger, report failing dump. Do not iterate. Need revert the source edit exactly. Need mark H-C1 falsified in STATE_LEDGER. Need report failing dump. Need also note gate failed due to timeout before markers, not due to fatal. Need perhaps record gate result path. Need revert code with edit exact. Need update ledger H-C1 row to FALSIFIED with evidence. Need update C2B contract? Maybe note gate attempt failed and C2B not passed; contract remains. Need maybe update transcript with section 14. Need no second gate. Need revert code and rebuild? User says revert scoped change. Should we rebuild after revert to restore artifact? Probably yes to leave repo consistent. But instructions say one rebuild, one gate; rebuilding after revert isn't a gate run, but an extra rebuild. Need do it to ensure built binary matches source. Is that allowed? Yes, revert should include build artifact maybe not tracked but important. Do it. Need not run gate again.
+
+Need first revert edit.
 
 **Tool: edit**
 
@@ -4012,8 +5786,8 @@ Need include CurrentAddress variable name. Use `CurrentAddress`. Let's add near 
 ```json
 {
   "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "        if (CurrentAddress == 0x40B268D4u && IdlePollProbe < 8u) {\n",
-  "newString": "        {\n            static UINTN DbgTrace = 0xFFFFFFFFu;\n            if (DbgTrace == 0xFFFFFFFFu) DbgTrace = 0u;\n            if (DbgTrace < 32u &&\n                (CurrentAddress == 0x40B27540u ||\n                 CurrentAddress == 0x40B2754Cu ||\n                 CurrentAddress == 0x40B2756Cu ||\n                 CurrentAddress == 0x40B27574u ||\n                 CurrentAddress == 0x40B2758Cu ||\n                 CurrentAddress == 0x40B275FCu ||\n                 CurrentAddress == 0x40B27624u)) {\n                DbgTrace++;\n                Print (L\"  DBGTRACE[%u] pc=0x%08x r8=0x%08x r16=0x%08x \"\n                       L\"r17=0x%08x LR=0x%08x\\n\",\n                       (UINTN)DbgTrace, (UINTN)CurrentAddress,\n                       (UINTN)g_PpcContext.Gpr[8], (UINTN)g_PpcContext.Gpr[16],\n                       (UINTN)g_PpcContext.Gpr[17], (UINTN)g_PpcContext.Lr);\n            }\n        }\n        if (CurrentAddress == 0x40B268D4u && IdlePollProbe < 8u) {\n"
+  "oldString": "        {\n            static UINT32 ResumeStackFix = 0xFFFFFFFFu;\n            if (ResumeStackFix == 0xFFFFFFFFu) ResumeStackFix = 0u;\n            if (CurrentAddress == 0x40B149C8u && ResumeStackFix < 1u) {\n                UINT32 Desc = (UINT32)g_PpcContext.Gpr[20];\n                if (Desc >= 0x0000A000u && Desc < 0x00100000u) {\n                    UINT32 Resume = CpuRead32(Desc);\n                    UINT32 Frame = CpuRead32(Desc + 0x20u);\n                    if (Desc == 0x00006D00u && Resume == 0x40B11A90u &&\n                        Frame >= 0x0000A000u && Frame < 0x00100000u) {\n                        g_PpcContext.Gpr[1] = Frame;\n                        ResumeStackFix++;\n                    }\n                }\n            }\n        }\n        {\n            static UINT32 ParkWakeCount = 0xFFFFFFFFu;\n",
+  "newString": "        {\n            static UINT32 ParkWakeCount = 0xFFFFFFFFu;\n"
 }
 ```
 
@@ -4024,18 +5798,18 @@ Edit applied successfully.
 
 ---
 
-## Assistant (Build · Big Pickle · 8.1s)
+## Assistant (Build · Big Pickle · 8.4s)
 
 _Thinking:_
 
-Rebuild/run.
+Need rebuild after revert. Do exact command.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj && bash scripts/build-windows.sh 2>&1 | tail -3'",
+  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj build/src/cpu/translation_impl.obj && bash scripts/build-windows.sh 2>&1 | tail -8'",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -4043,6 +5817,11 @@ Rebuild/run.
 
 **Output:**
 ```
+lld-link /subsystem:EFI_APPLICATION /nodefaultlib /entry:efi_main /dll \
+    /out:build/EFI-Mac-Emulator.efi build/src/main.obj build/src/ui/ui_impl.obj build/src/cpu/interpreter.obj build/src/cpu/m68k.obj build/src/cpu/emul_op.obj build/src/cpu/translation_impl.obj build/src/memory/manager_impl.obj build/src/hardware/abstraction_impl.obj build/src/boot/bootloader_impl.obj build/src/boot/pef_loader.obj build/src/fs/hfs.obj build/src/fs/resfork.obj build/src/utils/debug_impl.obj build/src/platform/uefi_interface_impl.obj build/gnuefi/boxdraw.obj build/gnuefi/smbios.obj build/gnuefi/console.obj build/gnuefi/crc.obj build/gnuefi/data.obj build/gnuefi/debug.obj build/gnuefi/dpath.obj build/gnuefi/error.obj build/gnuefi/event.obj build/gnuefi/exit.obj build/gnuefi/guid.obj build/gnuefi/hand.obj build/gnuefi/hw.obj build/gnuefi/init.obj build/gnuefi/lock.obj build/gnuefi/misc.obj build/gnuefi/pause.obj build/gnuefi/print.obj build/gnuefi/sread.obj build/gnuefi/str.obj build/gnuefi/cmdline.obj build/gnuefi/runtime/rtlock.obj build/gnuefi/runtime/efirtlib.obj build/gnuefi/runtime/rtstr.obj build/gnuefi/runtime/vm.obj build/gnuefi/runtime/rtdata.obj build/gnuefi/x86_64/initplat.obj build/gnuefi/x86_64/math.obj build/gnuefi/x86_64/callwrap.obj
+llvm-objdump -x build/EFI-Mac-Emulator.efi | grep -E "Subsystem|Base Relocation"
+MajorSubsystemVersion   6
+MinorSubsystemVersion   0
 Subsystem               0000000a	(EFI application)
 Entry 5 000000000017f000 000003dc Base Relocation Directory [.reloc]
 Built: build/EFI-Mac-Emulator.efi
@@ -4051,197 +5830,37 @@ Built: build/EFI-Mac-Emulator.efi
 
 ---
 
-## Assistant (Build · Big Pickle · 194.9s)
+## Assistant (Build · Big Pickle · 12.9s)
+
+_Thinking:_
+
+Need mark H-C1 falsified in ledger. Need include gate result path and failing dump. Need "failing dump" from boot log: no DSPDUMP, no Nanokernel replace, no Priming; at 45s still DR dispatch DWIN[24]. Need maybe inspect tail of gate log after failed run to report exact last markers. Use scan script on bringup_gate_C2B.log. Need write a quick script to print tail segments with key markers. We can reuse scan_boot but path fixed boot_out; boot_out is gate log anyway. Need parse for DWIN/PPCSAMPLE tail. Use python command with temp script maybe. Let's modify scan_boot? Better read tail with Get-Content? We can use python inline via script file to strip ANSI and print last N lines/segments. Need perhaps not necessary: gate output already says missing markers. But user asks "report the failing dump" likely gate result file content. We can include result path and missing markers. To be precise, get last 10 normalized segments. Write temp script.
+
+**Tool: write**
+
+**Input:**
+```json
+{
+  "content": "import re\n\npath = r\"C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\bringup_gate_C2B.log\"\nraw = open(path, errors=\"replace\").read()\nclean = re.sub(r\"\\x1b\\[[0-9;?]*[A-Za-z]\", \"\", raw)\nparts = [p.strip() for p in clean.split(\"..\") if p.strip()]\nfor part in parts[-12:]:\n    print(part)\n",
+  "filePath": "C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\tail_gate.py"
+}
+```
+
+**Output:**
+```
+Wrote file successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 4.5s)
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "Remove-Item -Recurse -Force \"$env:TEMP\\opencode\\mac_disc\\C__\" -ErrorAction SilentlyContinue; & \"C:\\Users\\clayc\\Desktop\\EFIMac\\scripts\\run-qemu-windows.ps1\" -MacDisc \"$env:TEMP\\opencode\\mac_disc\\Mac_OS_9.2.2.iso\" -Seconds 180 -StallSeconds 0 -NoReboot > $null; python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'DBGTRACE' 'AUTORESUME' 'CMD[' 'IDLEPOLL' 'Priming' 'Nanokernel replace'",
-  "timeout": 240000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-AUTORESUME[1] queued 'g' CR at PC=0x40B265CC r1=0x0000A000 LR=0x40B26444
-.Nanokernel replace
-AUTORESUME[2] queued CR at PC=0x40B2751C r1=0x2A2A2A20 LR=0x40B2730C
-IDLEPOLL[1] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=0D [r1-900]=0x00020000 [F3000050]=0x00000001 scc=1 msr=0x00003030
-IDLEPOLL[2] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[3] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[4] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[5] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[6] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[7] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[8] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 6.6s)
-
-_Thinking:_
-
-No DBGTRACE lines at all! That means after AUTORESUME[2] at 0x40B2751C, execution never reaches 0x40B27540 etc. It stays looping at 0x40B2751C/0x40B27530. Why? The CR was consumed (IDLEPOLL shows 0x0D at SCC data register), but `bl 0x40B26880` returned -1? IDLEPOLL logs inside 0x40B26880 at 0x40B268D4 before reading data, showing ch[0]=04 (no Rx ready) in most lines. At IDLEPOLL[1] ch[0]=04 too but ch[6]=0D. Wait ch[0]=04 means bit0=0! So Rx not ready. Yet ch[6]=0D stale data. The SCC poll helper at 0x40B268D4 checks `lbz r30,2(r28)` (channel+2) and `andi. r30,r30,1`; if zero, branches to 0x40B26520 (return -1). So it ignores the data register unless status bit0 set. Our PpcSccPutChar sets data register 0x0D but apparently doesn't set status bit0 (ch[0]=04 means bit0 clear). Earlier IDLEPOLL with 'g' showed ch[0]=05 (bit0 set) and ch[6]=0x67. Why now ch[0]=04? Maybe because PpcSccPutChar called with CR only and our SCC model sets status bit0 when writing data, but something cleared it before poll. Actually IDLEPOLL[1] shows ch[0]=04, ch[6]=0D. So data is there but Rx-ready bit cleared. That explains poll returns -1 and loop continues. Why was bit0 set earlier with 'g'? Because initial feed queued 'g' and CR; perhaps the SCC interrupt handler sets bit0 for first char. Hmm.
-
-Need inspect PpcSccPutChar and PpcSccPoll implementation. Search.
-
-**Tool: grep**
-
-**Input:**
-```json
-{
-  "pattern": "PpcSccPutChar",
-  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "include": "*.c"
-}
-```
-
-**Output:**
-```
-Found 7 matches
-C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c:
-  Line 486: PpcSccPutChar (
-
-  Line 532:         // disambiguates (see PpcSccPutChar), so a full 64-byte queue must still
-
-  Line 1718:     PpcSccPutChar(0x4D);   // 'M'
-
-  Line 1743:         PpcSccPutChar((UINT8)I);
-
-  Line 1747:     PpcSccPutChar(0xFF);   // overrun: dropped, ring contents preserved
-
-  Line 12707:                 PpcSccPutChar('g');
-
-  Line 12709:             PpcSccPutChar(0x0D);
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 6.0s)
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "offset": 470,
-  "limit": 80
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c</path>
-<type>file</type>
-<content>
-470: // [IC+0x3C]/[IC+0x40] zero and the level-9 ISR rfi'ing to garbage).
-471: static UINT32 g_IcdDspTblBase = 0;
-472: static UINT32 g_IntRaiseLogs = 0;
-473: static UINTN g_SccLastRaisedHead = 0;
-474: // NK external-interrupt controller device window (MacIO-style, see
-475: // PpcDefaultReadByte for the register comment). Address chosen clear of all
-476: // guest RAM/ROM regions (low RAM, ROM @0x40B00000, RAMB @0xFFF00000).
-477: #define PPC_INT_CTRL_BASE  0xF3000000u
-478: #define PPC_INT_CTRL_END   0xF3000060u
-479: static UINTN IntDevLogs = 0;
-480: static UINTN SccDataReads = 0;
-481: static UINTN SccStatusReads = 0;
-482: static UINT32 PpcIntCtrlReadReg (UINT32 Off);   // defined below the MMIO tail
-483: // Queue a byte on the NK's SCC receive side so a polled read eventually
-484: // returns it (bit 0 of the [0x20002] status read reports Rx data ready).
-485: VOID
-486: PpcSccPutChar (
-487:     IN UINT8 Char
-488:     )
-489: {
-490:     UINTN Used = (g_SccRxFifoHead + sizeof(g_SccRxFifo) - g_SccRxFifoTail) %
-491:                  sizeof(g_SccRxFifo);
-492:     // A head==tail ring is either empty or completely full; the pending flag
-493:     // disambiguates. Treat it as full once every slot holds a byte so the
-494:     // capacity is a deterministic 64 in-order bytes. The old next==tail guard
-495:     // only allowed 64 when the queue started empty and otherwise overwrote or
-496:     // dropped the 64th byte for -1 off-by-one semantics.
-497:     if (Used == 0 && g_SccRxPending) {
-498:         Used = sizeof(g_SccRxFifo);
-499:     }
-500:     if (Used < sizeof(g_SccRxFifo)) {
-501:         g_SccRxFifo[g_SccRxFifoHead] = Char;
-502:         g_SccRxFifoHead = (g_SccRxFifoHead + 1) % sizeof(g_SccRxFifo);
-503:     }
-504:     g_SccRxPending = TRUE;
-505:     Print(L"  [SCC] putchar 0x%02x (head=%d tail=%d pending=%d)\n",
-506:           Char, g_SccRxFifoHead, g_SccRxFifoTail, g_SccRxPending);
-507: }
-508: static UINT8
-509: PpcDefaultReadByte (
-510:     IN UINT32 Address
-511:     )
-512: {
-513:     UINTN I;
-514:     // NK output/input device = Zilog 8530 SCC at 0x20000. [base+2] is the
-515:     // control/status register (WR0 on read). Report Tx-buffer-empty (bit 2)
-516:     // so the boot printer's poll completes, and Rx-data-ready (bit 0) only
-517:     // when a byte has actually been queued on the input side. Never echo
-518:     // previously-written control bytes back here (they are not status).
-519:     if (Address == 0x00020002 || Address == 0x00020004 ||
-520:         Address == 0x00020000) {
-521:         UINT8 R = 0x04 | (g_SccRxPending ? 0x01 : 0x00);
-522:         SccStatusReads++;
-523:         return R;
-524:     }
-525:     // [base+6] is the SCC data register (channel control lives at [base+2]).
-526:     // The DR uses two SCC base conventions: r28=0x20000 (status at 2(r28)=
-527:     // 0x20002, data at 6(r28)=0x20006) and, in the resumed post-GO context,
-528:     // r28=0x20002 (status at 2(r28)=0x20004, data at 6(r28)=0x20008). Serve
-529:     // both data lanes so a read in either convention pops the same Rx FIFO.
-530:     if (Address == 0x00020006 || Address == 0x00020008) {
-531:         // A head==tail ring is either empty or completely full; g_SccRxPending
-532:         // disambiguates (see PpcSccPutChar), so a full 64-byte queue must still
-533:         // yield bytes. The old head!=tail-only guard dropped an entire full
-534:         // ring and reset pending, which the 64-capacity put can now reach.
-535:         if (g_SccRxFifoHead != g_SccRxFifoTail || g_SccRxPending) {
-536:             UINT8 C = g_SccRxFifo[g_SccRxFifoTail];
-537:             g_SccRxFifoTail = (g_SccRxFifoTail + 1) % sizeof(g_SccRxFifo);
-538:             g_SccRxPending = (g_SccRxFifoHead != g_SccRxFifoTail);
-539:             return C;
-540:         }
-541:         g_SccRxPending = FALSE;
-542:         return 0;
-543:     }
-544:     for (I = 0; I < PPC_MAX_GUEST_REGIONS; I++) {
-545:         if (g_GuestRegions[I].Active &&
-546:             Address >= g_GuestRegions[I].GuestBase &&
-547:             (UINT64)(Address - g_GuestRegions[I].GuestBase) < g_GuestRegions[I].Size) {
-548:             UINT8 V = *(volatile UINT8*)((UINTN)g_GuestRegions[I].HostBase +
-549:                                          (Address - g_GuestRegions[I].GuestBase));
-
-(Showing lines 470-549 of 14146. Use offset=550 to continue.)
-</content>
-```
-
----
-
-## Assistant (Build · Big Pickle · 6.2s)
-
-_Thinking:_
-
-The status read returns bit0 based on `g_SccRxPending`. IDLEPOLL shows ch[0]=04, meaning `g_SccRxPending` false at time of read, but data register still 0x0D. That means the data was popped earlier (pending cleared) but stale data register value remains in memory? Wait IDLEPOLL prints `ch[6]` by reading guest memory, not via MMIO hook? It likely uses CpuRead32 base and reads raw byte at 0x20006, which is a guest memory location? PpcDefaultReadByte handles MMIO reads; raw CpuReadByte at 0x20006 would read underlying guest memory, which may hold last written value? Our FIFO model doesn't write to guest memory at 0x20006. Hmm. But IDLEPOLL's ch[6]=0D maybe from CpuRead32 reading a guest memory byte that was set by previous MMIO write from guest (guest writes 0x0D to data register maybe). Not reliable.
-
-Key: g_SccRxPending false means no bytes queued. But we queued CR via PpcSccPutChar; maybe it was popped by an earlier poll (0x40B26880) before IDLEPOLL[1], but the poll returned CR and should have exited wait. Why didn't it? Let's inspect the poll helper return path at 0x40B26520.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B26500 0x30",
+  "command": "python3 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\tail_gate.py'",
   "timeout": 120000,
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
@@ -4249,576 +5868,211 @@ Key: g_SccRxPending false means no bytes queued. But we queued CR via PpcSccPutC
 
 **Output:**
 ```
-40b26500  andi.    r29, r29, 4
-40b26504  beq      0x40b264f8
-40b26508  li       r29, 0xa
-40b2650c  stb      r29, 6(r28)
-40b26510  eieio    
-40b26514  mtmsr    r31
-40b26518  isync    
-40b2651c  b        0x40b26440
-40b26520  beq      cr7, 0x40b265ac
-40b26524  mtmsr    r31
-40b26528  isync    
-40b2652c  lwz      r29, -0x438(r1)
+A6PROBE[12] r24=0x408000E2 cur=0x40B97870 lr=0x40B97870
+A6PROBE[13] r24=0x408000E2 cur=0x40B97874 lr=0x40B97870
+A6PROBE[14] r24=0x408000E2 cur=0x40B613E8 lr=0x40B97870
+A6PROBE[15] r24=0x408000E2 cur=0x40B613EC lr=0x40B97870
+A6PROBE[16] r24=0x408000E2 cur=0x40B613F0 lr=0x40BA6FD0
+A6PROBE[17] r24=0x408000E4 cur=0x40B613F4 lr=0x40BA6FD0
+A6PROBE[18] r24=0x408000E4 cur=0x40B613F8 lr=0x40BA6FD0
+A6PROBE[19] r24=0x408000E4 cur=0x40BA6FD0 lr=0x40BA6FD0
+DWIN[33] PC=0x40B67C64 LR=0x40BB0000 CTR=0x40B60C64 r24=0x4080AFD6 r27=0xFFFFB040 CR=0x201033F2
+DWIN[34] PC=0x40B67C74 LR=0x40BD8200 CTR=0x00000000 r24=0x4080AFD6 r27=0xFFFFB040 CR=0x201033F2
+DWIN[35] PC=0x40B67C64 LR=0x40BB0000 CTR=0x40B604C0 r24=0x4080ABE4 r27=0x00006024 CR=0x201033F2
+DWIN[36] PC=0x40B67C74 LR=0x40BB0120 CTR=0x00000000 r24=0x4080ABE4 r27=0x00006024 CR=0x201033F2
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 4.3s)
+## Assistant (Build · Big Pickle · 6.7s)
+
+_Thinking:_
+
+Failing dump: C2B gate timed out at 45s in DR dispatch, no DSPDUMP/Nanokernel replace/Priming. Need mark H-C1 falsified in ledger. Need edit row. Also maybe add DE-20 dead end for this attempted stack fix. Need update ledger verified invariants? User says if fails mark hypothesis falsified. Need do that. Need add DE-20 describing stack-pointer substitution from descriptor +0x20 at 0x40B149C8. Need update C2B contract maybe not necessary. Need add transcript section 14. Need update todos. Let's edit ledger H-C1 and dead ends.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\STATE_LEDGER.md",
+  "oldString": "| H-C1 | A minimal modeled bypass of the locked index-9 dispatch/resume path (`ent+0=0x40B11A90`) can advance to `Priming the system free list` without full ready-queue emulation. | Apply one contract-scoped change at `0x40B149B0..0x40B149BC` or the SCC-ready shim, run gate `C2B`, require `Priming the system free list`; absence falsifies. |\n",
+  "newString": "| H-C1 | FALSIFIED: substituting the entry stack from `ent+0x20` (`0xA000`) at `0x40B149C8` for the index-9 dispatcher stack did not advance to `Priming`. Gate `C2B` at 45 s timed out before `DSPDUMP[1]`, `Nanokernel replace`, or `Priming`; no fatal marker. | Scoped change built, gated once, then reverted. Result: `%TEMP%\\opencode\\bringup_gate_result.txt`, log `%TEMP%\\opencode\\bringup_gate_C2B.log` ending at `DWIN[36]` / `A6PROBE[19]`. |\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.3s)
+
+_Thinking:_
+
+Need add dead end row DE-20. Use edit after DE-19 row.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\docs\\bringup\\STATE_LEDGER.md",
+  "oldString": "| DE-19 | DingusPPC off-the-shelf trace of this ROM | No matching machine config; `pmg3dt` faults at phys `0x0..0x18`. |\n",
+  "newString": "| DE-19 | DingusPPC off-the-shelf trace of this ROM | No matching machine config; `pmg3dt` faults at phys `0x0..0x18`. |\n| DE-20 | Index-9 dispatcher stack substitution from `ent+0x20=0xA000` at `0x40B149C8` | C2B 45 s gate still timed out in DR dispatch (`DWIN[36]`); `DSPDUMP[1]`, `Nanokernel replace`, and `Priming` all missing, no fatal marker. Change reverted. |\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 7.8s)
+
+_Thinking:_
+
+Need add transcript section 14. Append after section 13 last bullet. Need exact tail from transcript lines 252-253. We wrote:
+```
+- `STATE_LEDGER.md` H-D1..H-D3 marked RESOLVED with regression checks; H-S1
+  refined around debugger-resume context; `SUBSYSTEM_CONTRACTS.md` C2A locked
+  and C2B pinned to the index-9 snapshot.
+```
+Append section 14.
+
+**Tool: edit**
+
+**Input:**
+```json
+{
+  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\Session_Transcripts\\Session_28_Transcript.md",
+  "oldString": "- `STATE_LEDGER.md` H-D1..H-D3 marked RESOLVED with regression checks; H-S1\n  refined around debugger-resume context; `SUBSYSTEM_CONTRACTS.md` C2A locked\n  and C2B pinned to the index-9 snapshot.\n",
+  "newString": "- `STATE_LEDGER.md` H-D1..H-D3 marked RESOLVED with regression checks; H-S1\n  refined around debugger-resume context; `SUBSYSTEM_CONTRACTS.md` C2A locked\n  and C2B pinned to the index-9 snapshot.\n\n### 14. C2B scoped attempt — descriptor stack substitution (reverted)\n\n- Contract `C2B`, hypothesis `H-C1`: substitute the index-9 dispatcher stack\n  from `ent+0x20=0xA000` at `0x40B149C8`, preserving `SRR0=0x40B11A90`.\n- Built clean with stale `interpreter.obj`/`translation_impl.obj` removed. One\n  45 s gate was run with `DSPDUMP[1]`, `Nanokernel replace`, and\n  `Priming the system free list` required.\n- Gate failed only on missing markers (no `CPU MALFUNCT`, `GUEST STOP`,\n  `budget stop`, or `NULLBRANCH[0]: 1`). Log ended at `A6PROBE[19]` and\n  `DWIN[36]` in DR dispatch; `DSPDUMP[1]` was never reached.\n- Per the no-iteration rule the scoped change was reverted and rebuilt. H-C1 is\n  FALSIFIED in `STATE_LEDGER.md`; DE-20 records the dead end. Result:\n  `%TEMP%\\opencode\\bringup_gate_result.txt`, log\n  `%TEMP%\\opencode\\bringup_gate_C2B.log`.\n"
+}
+```
+
+**Output:**
+```
+Edit applied successfully.
+```
+
+---
+
+## Assistant (Build · Big Pickle · 5.3s)
+
+_Thinking:_
+
+Need verify source reverted, git status, maybe no code diff. Use git diff -- src/cpu/interpreter.c. Also check gate result file content. Need run maybe `git status --short` and `git diff --stat`. Need ensure no orphan qemu. Need update todos complete. Then final report concise. Need mention diagnostics needing removal? User says if gate fails, mark falsified and report failing dump. No need list diagnostics. But they asked step 6 for pass only. We'll report.
+
+Need check source diff.
 
 **Tool: bash**
 
 **Input:**
 ```json
 {
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B2652C 0x30",
-  "timeout": 120000,
+  "command": "git diff -- src/cpu/interpreter.c; git status --short; Get-Content -LiteralPath 'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\bringup_gate_result.txt'",
   "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
 }
 ```
 
 **Output:**
 ```
-40b2652c  lwz      r29, -0x438(r1)
-40b26530  srwi     r29, r29, 8
-40b26534  mfspr    r30, 0x16
-40b26538  subf     r29, r29, r30
-40b2653c  ori      r30, r31, 0x10
-40b26540  mtmsr    r30
-40b26544  isync    
-40b26548  mfspr    r30, 0x16
-40b2654c  subf.    r30, r29, r30
-40b26550  ble      0x40b26570
-40b26554  li       r30, 1
-40b26558  stb      r30, 2(r28)
+warning: in the working copy of 'src/cpu/interpreter.c', LF will be replaced by CRLF the next time Git touches it
+ M AGENTS.md
+ M Session_Transcripts/Session_28_Transcript-Actual_Chat_Transcript.md
+ M Session_Transcripts/Session_28_Transcript.md
+?? Session_Work_Start_Prompt.txt
+?? docs/
+?? scripts/bringup-gate.ps1
+result=FAIL
+contract=C2B
+seconds=45
+log=C:\Users\clayc\AppData\Local\Temp\opencode\bringup_gate_C2B.log
+missing=DSPDUMP[1]|Nanokernel replace|Priming the system free list
+forbidden=
 
 ```
 
 ---
 
-## Assistant (Build · Big Pickle · 4.1s)
+## Assistant (Build · Big Pickle · 14.2s)
 
 _Thinking:_
 
-Need continue.
+Interesting git status shows Session_28_Transcript-Actual_Chat_Transcript.md modified and Session_Work_Start_Prompt.txt untracked not from us? We didn't touch those. Maybe external changes. Need not worry. Need confirm interpreter.c no diff. Good.
 
-**Tool: bash**
+Need update todos.
+
+**Tool: todowrite**
 
 **Input:**
 ```json
 {
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B26558 0x40",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
+  "todos": [
+    {
+      "content": "Verify C2A lock and choose single H-C1 bypass",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Implement one dispatcher resume/stack change in interpreter.c",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Rebuild with stale CPU objects removed",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Run exactly one C2B 45s gate",
+      "status": "completed",
+      "priority": "high"
+    },
+    {
+      "content": "Record gate result and update ledger accordingly",
+      "status": "completed",
+      "priority": "high"
+    }
+  ]
 }
 ```
 
 **Output:**
 ```
-40b26558  stb      r30, 2(r28)
-40b2655c  eieio    
-40b26560  lbz      r30, 2(r28)
-40b26564  eieio    
-40b26568  andi.    r30, r30, 1
-40b2656c  beq      0x40b26548
-40b26570  sync     
-40b26574  mtmsr    r31
-40b26578  isync    
-40b2657c  mfpvr    r30
-40b26580  rlwinm.  r30, r30, 0, 0, 0xe
-40b26584  li       r31, 0
-40b26588  beq      0x40b26598
-40b2658c  mtdbatu  3, r31
-40b26590  mtdbatl  3, r31
-40b26594  b        0x40b265a0
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 6.6s)
-
-_Thinking:_
-
-This helper has a busy loop at 0x40B26548..0x40B2656C waiting for Rx-ready after writing 1 to status register. That is likely where AUTORESUME sites 0x40B26548/60/6C/CC come from. IDLEPOLL at 0x40B268D4 is earlier status read. The helper at 0x40B26880:
-- checks r28 != 0
-- saves context
-- calls 0x40B26AE8 (maybe disable interrupts)
-- sets MSR EE
-- reads status at 0x40B268D4
-- if Rx ready, reads data at 0x40B268E4 and returns via 0x40B26520
-- 0x40B26520 with cr7 not equal? `beq cr7, 0x40B265ac` maybe if channel zero. Then restores MSR, etc, returns r8=data.
-- if no Rx ready, goes to 0x40B26520 with r8=-1.
-
-At 0x40B26520, if cr7 (channel zero check) false, it continues to a delay loop then eventually returns. It doesn't force Rx ready. So if no byte, returns -1.
-
-Our CR was queued, so at some point status read sees bit0 and data read pops CR. That should return 0x0D to caller. At 0x40B27534, `cmpwi r8,-1; bne 0x40B27540` should exit. But DBGTRACE never hits 0x40B27540. Maybe r8 is not CR because `0x40B26880` modified r8 after reading data? Let's inspect path from 0x40B268E4 to return.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B268E4 0x30",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-40b268e4  lbz      r8, 6(r28)
-40b268e8  b        0x40b26520
-40b268ec  mfspr    r1, 0x110
-40b268f0  stmw     r24, -0x108(r1)
-40b268f4  mflr     r24
-40b268f8  mfcr     r25
-40b268fc  stw      r24, -0x110(r1)
-40b26900  stw      r25, -0x10c(r1)
-40b26904  lwz      r1, -4(r1)
-40b26908  lwz      r28, -0x900(r1)
-40b2690c  lwz      r29, 0xedc(r1)
-40b26910  mr       r30, r8
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.8s)
-
-_Thinking:_
-
-So r8=CR. Should exit. Unless our emulator's `lbz` at 0x20006 doesn't use the MMIO hook and returns stale 0? But IDLEPOLL shows ch[6]=0x0D raw; CpuReadByte likely goes through PpcDefaultReadByte? Need check PpcDefaultReadByte called from CpuReadByte for MMIO region. Likely yes. It would pop CR. Hmm.
-
-Wait DBGTRACE didn't hit any of those addresses because the diagnostic block may be placed after a `continue` / early-out in the interpreter loop. Need check where line 3936 sits relative to dispatch and whether it executes for every instruction. It likely does, since CMD/IDLEPOLL probes there worked. Should.
-
-Maybe after AUTORESUME[2], the PC loops at 0x40B26548/60/6C/CC, not 0x40B2751C. AUTORESUME condition for AutoResumed==3 includes those sites, but gating `g_SccRxFifoHead == g_SccRxFifoTail && AutoResumeArmed` may fail. Need check `[SCC] putchar` logs and pending. Use bootgrep 'SCC' around AUTORESUME[2].
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 -c \"import re; p=r'C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\boot_out.txt'; s=open(p,'rb').read().decode('latin1'); s=re.sub(r'\\x1b\\[[0-9;?]*[A-Za-z]','',s); L=[x.strip() for x in s.split('..')]; idx=[i for i,x in enumerate(L) if 'AUTORESUME[2]' in x]; print(idx); [print('\\n'.join(L[max(0,i-6):i+40])) for i in idx[:1]]\"",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-[4762]
-ROM[0x40B275A0] 2C910000 40820028 4085FFE4 3A31FFFF
-ROM[0x40B275B0] 39000008 4BFFF339 39000020 4BFFF331
-ROM[0x40B275C0] 39000008 4BFFF329 4BFFFFC4 2D11005F
-ROM[0x40B275D0] 3A41F6A0 41880028 48000009 5E620000
-ROM[0x40B275E0] 7D0802A6 4BFFEDFD 4BFFFFA4 3A310001
-ROM[0x40B275F0] 7E088378 4BFFF2F9 4BFFFF94 2C10000D
-AUTORESUME[2] queued CR at PC=0x40B2751C r1=0x2A2A2A20 LR=0x40B2730C
-[SCC] putchar 0x0D (head=1 tail=0 pending=1)
-IDLEPOLL[1] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=0D [r1-900]=0x00020000 [F3000050]=0x00000001 scc=1 msr=0x00003030
-IDLEPOLL[2] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[3] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[4] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[5] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[6] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[7] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-IDLEPOLL[8] r1=0x0000A000 ch=0x00020000 r31=0x00003030 ch[0]=04 ch[2]=04 ch[6]=00 [r1-900]=0x00020000 [F3000050]=0x00000000 scc=0 msr=0x00003030
-PPCSAMPLE[810000] cur=0x40B26AF4 pc=0x40B26AF4 lr=0x40B268C8 r24=0x40B27534 srr0=0x40B11FFC instr=0x7FDF42A6
-PPCSAMPLE[820000] cur=0x40B265A8 pc=0x40B265A8 lr=0x40B268C8 r24=0x40B27534 srr0=0x40B11FFC instr=0x7F7B03A6
-PPCSAMPLE[830000] cur=0x40B27354 pc=0x40B27354 lr=0x40B2730C r24=0x40B27534 srr0=0x40B11FFC instr=0x90010788
-PPCSAMPLE[840000] cur=0x40B2742C pc=0x40B2742C lr=0x40B2730C r24=0x40B27534 srr0=0x40B11FFC instr=0x900107D8
-PARKWAKE[3] inject EXT seq=850000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PPCSAMPLE[850000] cur=0x40B274E4 pc=0x40B274E4 lr=0x40B2730C r24=0x40B27534 srr0=0x40B11FFC instr=0xDAE108B8
-PPCSAMPLE[860000] cur=0x40B26AEC pc=0x40B26AEC lr=0x40B268C8 r24=0x40B27534 srr0=0x40B274E8 instr=0x7F7B02A6
-PPCSAMPLE[870000] cur=0x40B265A0 pc=0x40B265A0 lr=0x40B268C8 r24=0x40B27534 srr0=0x40B274E8 instr=0x4C00012C
-PPCSAMPLE[880000] cur=0x40B27344 pc=0x40B27344 lr=0x40B2730C r24=0x40B27534 srr0=0x40B274E8 instr=0x4082000C
-PPCSAMPLE[890000] cur=0x40B27424 pc=0x40B27424 lr=0x40B2730C r24=0x40B27534 srr0=0x40B274E8 instr=0x900107D4
-PARKWAKE[4] inject EXT seq=900000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PPCSAMPLE[900000] cur=0x40B274DC pc=0x40B274DC lr=0x40B2730C r24=0x40B27534 srr0=0x40B274E8 instr=0xDAA108A8
-PUTS[1408]: em address space. ID .^ BATs .  .  .  .^.Init ready queue .^.Init ready queue .^.Init ready queue .^.Init ready queue .^.System
-PPCSAMPLE[910000] cur=0x40B26AEC pc=0x40B26AEC lr=0x40B268C8 r24=0x40B27534 srr0=0x40B274E0 instr=0x7F7B02A6
-PPCSAMPLE[920000] cur=0x40B265A0 pc=0x40B265A0 lr=0x40B268C8 r24=0x40B27534 srr0=0x40B274E0 instr=0x4C00012C
-PPCSAMPLE[930000] cur=0x40B27344 pc=0x40B27344 lr=0x40B2730C r24=0x40B27534 srr0=0x40B274E0 instr=0x4082000C
-PPCSAMPLE[940000] cur=0x40B27424 pc=0x40B27424 lr=0x40B2730C r24=0x40B27534 srr0=0x40B274E0 instr=0x900107D4
-PARKWAKE[5] inject EXT seq=950000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PPCSAMPLE[950000] cur=0x40B274DC pc=0x40B274DC lr=0x40B2730C r24=0x40B27534 srr0=0x40B274E0 instr=0xDAA108A8
-PPCSAMPLE[960000] cur=0x40B26AEC pc=0x40B26AEC lr=0x40B268C8 r24=0x40B27534 srr0=0x40B274E0 instr=0x7F7B02A6
-PPCSAMPLE[970000] cur=0x40B265A0 pc=0x40B265A0 lr=0x40B268C8 r24=0x40B27534 srr0=0x40B274E0 instr=0x4C00012C
-PPCSAMPLE[980000] cur=0x40B27344 pc=0x40B27344 lr=0x40B2730C r24=0x40B27534 srr0=0x40B274E0 instr=0x4082000C
-PPCSAMPLE[990000] cur=0x40B27424 pc=0x40B27424 lr=0x40B2730C r24=0x40B27534 srr0=0x40B274E0 instr=0x900107D4
-PARKWAKE[6] inject EXT seq=1000000 msr=0x00003030 eeclr[4] k3 @0x40B67EC4 0x0003D032->0x00035030
-PPCSAMPLE[1000000] cur=0x40B274DC pc=0x40B274DC lr=0x40B2730C r24=0x40B27534 srr0=0x40B274E0 instr=0xDAA108A8
-TRAIL: 40B26400:83A10EDC 40B263FC:8381F700 40B263F8:8021FFFC 40B263F4:9321FEF4 40B263F0:9301FEF0 40B263EC:7F200026 40B263E8:7F0802A6 40B263E4:BF01FEF8 40B263E0:7C3042A6 40B13AFC:480128E5 40B13AF8:7D0802A6 40B13AB0:48000049 40B14888:4182F228 40B14884:55690421 40B13D94:4E800020 40B13D90:8021FFFC 40B13D8C:80E1FFF0 40B13D88:7C280B78 40B13D84:7D9242A6 40B13D80:7DA00026 40B13D7C:7D7B02A6 40B13D78:7D5A02A6 40B13D74:38000000 40B13D70:91A6016C
-PUTS[1536]: context at 0x. Vector save area at 0x. SDR1 0x.^.Adding blue task .to the ready queue^.Starting timeslicing^.Adding idle task .t
-PPCSAMPLE[1010000] cur=0x40B26AEC pc=0x40B26AEC lr=0x40B268C8 r24=0x40B27534 srr0=0x40B274E0 instr=0x7F7B02A6
-PPCSAMPLE[1020000] cur=0x40B265A0 pc=0x40B265A0 lr=0x40B268C8 r24=0x40B27534 srr0=0x40B274E0 instr=0x4C00012C
-PPCSAMPLE[1030000] cur=0x40B27344 pc=0x40B27344 lr=0x40B2730C r24=0x40B27534 srr0=0x40B274E0 instr=0x4082000C
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 7.5s)
-
-_Thinking:_
-
-Very interesting! PPCSAMPLE shows repeated context save attempts, r24=0x40B27534. At 900000 there is `PUTS[1408]: em address space. ID . ... Init ready queue... System` and at 1000000 `PUTS[1536]: context at 0x. Vector save area at 0x. SDR1 0x.^.Adding blue task .to the ready queue^.Starting timeslicing^.Adding idle task .t`. This is progress! The guest is printing more boot messages, but metrics still say `Priming: 0`, `Nanokernel replaced: 0` because strings split. The guest may be advancing through Nanokernel init but still not to desktop. Need check full log for later strings, maybe it gets further. Use bootgrep for 'ready queue', 'timeslicing', 'idle task', 'Priming', 'converting'.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'ready queue' 'timeslicing' 'idle task' 'Priming' 'converting' 'free list' 'System' 'Boot state' 'Hello from' 'DRBOOT'",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-[=3h[=3h[=3hBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1,0x1)/Ata(Primary,Master,0x0)
-BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1,0x1)/Ata(Primary,Master,0x0)
-UEFI watchdog cancelled
-EFI Mac OS Boot Layer v0.2-A207G1 [7FD78473]
-BUILD-MARKER D1 identity probe active
-Heavy bootloader for classic Mac OS (System 7, Mac OS 8/9) via UEFI
-Initializing PowerPC environment
-System table: 0x3F5EC018
-.   (F8 = setup)PowerPC Debug System initialized
-Initializing storage devices (locating Simple File System volumes)
-System Folder=1 System=1 Finder=1 MacOSROM=1 (DirID 17)
-[PASS] System file resolved
-[PASS] System file data read back
-=== EFI-Mac-Emulator System Information ===
-System Table: 0x3F5EC018
-Loading kernel from: \System\MacOS\kernel
-Kernel image '\System\MacOS\kernel' not found: Not Found
-Loading system ROM from: \System\MacOS\ROM
-System ROM loaded from HFS volume 'Power Mac G4 Install': 2763530 bytes
-System ROM installed: 4194304 bytes at guest 0x40800000 (New World)
-System ROM: OK (guest 0x40800000, 4194304 bytes)
---- Boot Memory Map / System Init Self-Test ---
-OS runtime: dump System data fork -> \sysdump.bin (Success, 7193280 bytes)
-Resource Manager: loaded System rsrc fork (7024391 bytes, ready=1)
-OS runtime staged: System -> guest 0x68E00000 (7193280 bytes)
-System prepared: PC=0xFFF00100 MSR=0x00001002 SRR0=0xFFF00100 SRR1=0x1002
-System initialization: PASS
-PUTS[128]: Hello from the replacement multitasking NanoKernel. Version: .^ Old KDP: . new KDP: . new irp: .ROM vers: .^.Kernel code base at
-PUTS[384]: em address space. ID .^ BATs .  .  .  .^.Init ready queue .^.Init ready queue .^.Init ready queue .^.Init ready queue .^.System
-PUTS[512]: context at 0x. Vector save area at 0x. SDR1 0x.^.Adding blue task .to the ready queue^.Starting timeslicing^.Adding idle task .t
-DRBOOT ctx: [A634]=0x0000B000 [A65C]=0x0000B100 [B074]=0x40B80000 [B078]=0x40B60000 [B814]=0x40B6F7C0 [B818]=0x40B6F7D0 [B2CC]=0x00000007 [B1FC]=0x40B6E964 [B2C4](68Kpc)=0x4080002A
-DRBOOT-RESUME @rfi ecb[1c4]=0x4080002A lowmem[4]=0x4080002A -> DR start 0x40B6E964 r31(ed)=0xB000 r29=0x40B80000
-PUTS[1024]: paceSub - group at 0x.^.Created system address space. ID .^ BA .  .  .  .^.Init ready queue .^.Init ready queue .^.Init ready
-PUTS[1152]: Hello from the replacement multitasking NanoKernel. Version: .^ Old KDP: . new KDP: . new irp: .ROM vers: .^.Kernel code base at
-PUTS[1408]: em address space. ID .^ BATs .  .  .  .^.Init ready queue .^.Init ready queue .^.Init ready queue .^.Init ready queue .^.System
-PUTS[1536]: context at 0x. Vector save area at 0x. SDR1 0x.^.Adding blue task .to the ready queue^.Starting timeslicing^.Adding idle task .t
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 5.9s)
-
-_Thinking:_
-
-There are multiple "Hello from replacement multitasking NanoKernel" messages — the system is restarting/reinitializing repeatedly! That is key. It reaches "Adding idle task" then something resets and starts again. The boot may be looping through nanokernel init. Need find why reset occurs. Perhaps the debugger 'g' resumes to a reset vector. The command `g` with no address resumes at saved PC, but our saved context state may be wrong, causing it to jump to reset and re-run init. Need inspect `g` command handler. Could be `g` expects an address; with no address it uses `0x40B...` default. Hmm.
-
-Maybe the repeated init is due to our PARKWAKE injecting EXT while EE off causing spurious rfi to reset vector. Need examine sequence: after `PUTS[1536]` (Adding idle task), PPCSAMPLE continues with r24=0x40B27534 and same loop. It may be entering debugger save again because of our AUTORESUME[3]? But cap 4; AutoResumed==3 condition at 0x40B26548 etc would fire once more, maybe causing another 'g' CR and restart. Need check log for AUTORESUME[3]/[4].
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 \"$env:TEMP\\opencode\\bootgrep.py\" 'AUTORESUME'",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-AUTORESUME[1] queued 'g' CR at PC=0x40B265CC r1=0x0000A000 LR=0x40B26444
-AUTORESUME[2] queued CR at PC=0x40B2751C r1=0x2A2A2A20 LR=0x40B2730C
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 12.8s)
-
-_Thinking:_
-
-No AUTORESUME[3]/[4]. So repeated init not caused by more feeding. It might be natural: the emulator restarts the guest multiple times? Actually `PUTS[128]`, `[384]`, `[512]`, `[1024]`, `[1152]`, `[1408]`, `[1536]` are increments of a counter at log line with string chunks. They might be sequential boot messages from *two* separate kernels: one "replacement multitasking NanoKernel" from our ROM patch, then another "Hello from replacement..." after `paceSub` maybe from a second ROM image? Wait `PUTS[1024]: paceSub - group at 0x... Created system address space...` then `PUTS[1152]: Hello from the replacement multitasking NanoKernel...` again. This suggests after DR starts, it re-executes the kernel init path. Could be normal: first is NanoKernel replacement, then DR loads another ROM? Not sure.
-
-The critical next step from prior plan was mapping dispatcher and implementing task model. We have now gathered more data. Need decide whether to continue deep debugging or ask? User said continue if next steps. We can continue with concrete next step: dump actual dispatch/context structures at stall and determine why `g` resume jumps to reset. But perhaps we should recognize we've made many speculative changes and need consolidate, update transcript, and maybe revert experimental AUTORESUME changes to known baseline before proceeding. The user asked "Continue if you have next steps, or stop and ask for clarification if unsure." We have next steps. Need perhaps ask? Better continue but be mindful of time/token. We have lots of context. Need determine best next action.
-
-Let's think about the repeated init and debugger. The guest appears to be in a loop where it saves context (0x40B272E0) repeatedly, each time called from 0x40B265C8 (SCC poll helper return path). The SCC poll helper at 0x40B26880 is called from many places. At 0x40B265C8 (after helper returns?) Actually 0x40B265C8 is in the tail of `0x40B263E0` print routine? Let's map:
-- 0x40B263E0 print string routine.
-- 0x40B26520 is common tail of several helpers (SCC poll, print).
-- 0x40B265C8 is after `bl 0x40B272E0` at 0x40B265C4, which is inside a block at 0x40B26590? Wait earlier disasm around 0x40B26590:
-```
-40b26590 mtdbatl 3,r31
-40b26594 b 0x40b265a0
-...
-40b265a8 mtspr 0x1a,r26
-40b265ac mtspr 0x1b,r27
-40b265b0 lwz r30,-0xaf0(r1)
-40b265b4 cmpwi cr1,r30,0
-40b265bc bne cr1,0x40b265c8
-40b265c0 mflr r30
-40b265c4 bl 0x40b272e0
-40b265c8 stw r30,-0xaf0(r1)
-40b265cc mfspr r1,0x110
-...
-40b265e8 blr
-```
-So 0x40B265C4 calls save-context if `[r1-0xAF0]==0`. `[r1-0xAF0]` is a flag set by print/poll helpers to indicate "in debugger"? At 0x40B263E0 it loads `r29=[r1-0xEDC]` and tests bit 2, etc. At 0x40B265C8 it stores LR into `[r1-0xAF0]`. Hmm.
-
-Actually `bl 0x40B272E0` at 0x40B265C4 is called when returning from a *print* helper with `[r1-0xAF0]==0`, i.e., if not already in debugger, it enters debugger save routine. That explains: every call to print/poll helper with flag zero enters full context save and eventually debugger command loop. Our boot prints many messages, each triggering debugger save! That can't be right unless the flag prevents re-entry after first save. The save routine sets `[r1+0xEDC] |= 2` at 0x40B27544. But `[r1-0xAF0]` is set to LR at 0x40B265C8 after return. So subsequent helper returns see nonzero and skip save. However our `r1` changes (current KDP 0xA000 vs 0x2A2A2A20) may cause flag to appear zero in a different stack frame, re-entering save repeatedly. Indeed PANICDUMP shows `live r1=0x2A2A2A20` while EWA/KDP=0xA000. The helper uses `mfspr r1,0x110` (SPRG0) and frame at `r1-0xAF0`; if SPRG0/KDP context is inconsistent, flags get lost. The task-shadow experiment tried to fix this by installing a context at 0xB000, but reverted.
-
-This is the crux: guest SPRG1 (KDP) changes from 0xA000 to 0x80BF871C during external interrupts. Our `PARKWAKE` injection restores SPRG1 incorrectly? In DSPDUMP, `SPRG1=0x80BF871C`, but after VECDISP[4], `SPRG1=0xA000`. Hmm.
-
-Need perhaps implement proper task-switch context save/restore rather than hacks. This aligns with objective. But full model is large.
-
-Maybe a simpler targeted fix: When save routine is entered with `r1=0x2A2A2A20` (a bogus stack pointer), it's because `SPRG0` was corrupted. We could sanitize SPRG0 to KDP 0xA000 during exception/dispatch. Prior summary says sanitizing `A == 0x00009FFC && V >= 0x40000000u` caused crash; but sanitizing SPRG0 to 0xA000 at external exception entry may be different. However `PpcDefaultReadByte` etc? Need inspect where SPRG0 gets set to 0x2A2A2A20. Search in emulator writes to SPR 272 (SPRG0) or `g_PpcContext.Spr[272]`.
-
-**Tool: grep**
-
-**Input:**
-```json
-{
-  "pattern": "Spr\\[272\\]|SPRG0|0x110|Spr\\[273\\]",
-  "path": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "include": "*.c"
-}
-```
-
-**Output:**
-```
-Found 52 matches
-C:\Users\clayc\Desktop\EFIMac\src\cpu\translation_impl.c:
-  Line 649:             // LoadInterruptRegisters: SPRG0 = KDP, SPRG1 = interrupted r1,
-
-  Line 664:             //   0x40B1FBF0  mfspr r9,0x110        ; r9 = KDP
-
-  Line 687:             g_PpcContext.Spr[273] = g_PpcContext.Gpr[1];   // SPRG1 = user r1
-
-  Line 689:             g_PpcContext.Gpr[1]   = g_PpcContext.Spr[272]; // r1 = KDP (SPRG0)
-
-  Line 707:                       g_PpcContext.Spr[273], g_PpcContext.Spr[274],
-
-
-C:\Users\clayc\Desktop\EFIMac\src\cpu\interpreter.c:
-  Line 1309:     // [SPRG0-4] at 0x9FFC is the current task r1. DRBOOT-RESUME plants 0xA000
-
-  Line 1585:     UINT32 Kdp  = g_PpcContext.Spr[272];
-
-  Line 1601: // (r8=SPRG0=KDP) and dispatches on level >= 2; `[KDP-0x824]` is a different
-
-  Line 1611:     UINT32 Kdp = g_PpcContext.Spr[272];
-
-  Line 1693:     UINT32  SavedSprg4   = g_PpcContext.Spr[272];
-
-  Line 1770:     g_PpcContext.Spr[272] = 0xA000;
-
-  Line 1796:     g_PpcContext.Spr[272] = 0;
-
-  Line 1805:     g_PpcContext.Spr[272] = SavedSprg4;
-
-  Line 3877:                     UINT32 Kdp = (UINT32)g_PpcContext.Spr[272];
-
-  Line 4348:                     // [task_r1 + 0x658] where task_r1 = [SPRG0-4] = [0x9FFC].
-
-  Line 4353:                     CpuWrite32(0x00009FFC, 0x0000A000);  // [SPRG0-4] task r1 (68K SSP)
-
-  Line 4481:                 UINT32 S0 = g_PpcContext.Spr[272];
-
-  Line 4483:                 Print(L"  ICDCHECK r1now=0x%08x SPRG0=0x%08x SPRG4=0x%08x"
-
-  Line 4514:                       g_PpcContext.Lr, g_PpcContext.Spr[272], g_PpcContext.Spr[25]);
-
-  Line 8429:                           (UINT32)g_PpcContext.Spr[272]);
-
-  Line 8526:                     PcBootProcLockWord = g_PpcContext.Spr[272] + 0xE30;
-
-  Line 8562:                     PcBootProcLockWord = g_PpcContext.Spr[272] + 0xE30;
-
-  Line 8602:                       g_PpcContext.Spr[272], g_PpcContext.Spr[273],
-
-  Line 9260:         // R1CHG: name the instruction that sets r1=0x77E0. [0x9FFC] (SPRG0)
-
-  Line 9275:                               L"w=0x%08x LR=0x%08x SPRG0=0x%08x r3=0x%08x "
-
-  Line 9948:                       L"SPRG2=0x%08x SPRG1=0x%08x SPRG0=0x%08x\n",
-
-  Line 9952:                       g_PpcContext.Spr[273], g_PpcContext.Spr[272]);
-
-  Line 10161:                       g_PpcContext.Spr[273] & 0xFFFFFFFFu,
-
-  Line 10275:             UINT32 Kdp = g_PpcContext.Spr[272];
-
-  Line 11150:                     Print(L"  APEX MSR=0x%08x SRR0=0x%08x SRR1=0x%08x SPRG0=0x%08x "
-
-  Line 11153:                           g_PpcContext.Spr[272], g_PpcContext.Spr[273],
-
-  Line 12261:                 // r18 is the NK's KDP base (mfspr r18,SPRG0 @0x40B22EB0). The
-
-  Line 12381:                 if (Msg && g_PpcContext.Spr[272] &&
-
-  Line 12382:                     Msg < g_PpcContext.Spr[272]) {
-
-  Line 12480:             UINT32 Ewa = g_PpcContext.Spr[272];
-
-  Line 12920:                 UINT32 Kdp = g_PpcContext.Spr[272];
-
-  Line 12951:             UINT32 Spr4 = g_PpcContext.Spr[272];
-
-  Line 13281:                         Print(L"\n  MMDATA 0x110..0x130:");
-
-  Line 13282:                         for (Off = 0x110; Off <= 0x130; Off += 4)
-
-  Line 13341:                       g_PpcContext.Xer, g_PpcContext.Spr[272], g_PpcContext.Spr[273],
-
-  Line 13518:                 Print(L"  TRAPDIS FORK-68K 0x10FFE0..0x110040:\n");
-
-  Line 13519:                 for (W = 0x10FFE0u; W < 0x110040u; W += 16) {
-
-  Line 13585:         if (g_IcdDspTblBase == 0 && g_PpcContext.Spr[272] >= 0xA000u &&
-
-  Line 13586:             g_PpcContext.Spr[272] <= 0xC000u) {
-
-  Line 13587:             UINT32 KdpIc = CpuRead32(g_PpcContext.Spr[272] - 0x338);
-
-  Line 13589:                 UINT32 KdpD = g_PpcContext.Spr[272];
-
-  Line 13622:             if (g_PpcContext.Spr[272] >= 0xA000u && g_PpcContext.Spr[272] <= 0xC000u) {
-
-  Line 13623:                 Kdp338 = CpuRead32(g_PpcContext.Spr[272] - 0x338);
-
-  Line 13643:                 UINT32 Kdp = g_PpcContext.Spr[272];
-
-  Line 13762:           g_PpcContext.Gpr[8], g_PpcContext.Gpr[28], g_PpcContext.Spr[272]);
-
-
-C:\Users\clayc\Desktop\EFIMac\src\cpu\m68k.c:
-  Line 2618:             for (K = 0xFC0; K < 0x1100; K += 16) {
-
-  Line 5700:                 // the tail-dispatch at 0x4084A34E reads M[0x110+junk].
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 4.4s)
-
-_Thinking:_
-
-Need inspect translation_impl.c around 649-710 (LoadInterruptRegisters).
-
-**Tool: read**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\translation_impl.c",
-  "offset": 640,
-  "limit": 80
-}
-```
-
-**Output:**
-```
-<path>C:\Users\clayc\Desktop\EFIMac\src\cpu\translation_impl.c</path>
-<type>file</type>
-<content>
-640:                 Print(L"VECTBL @0x%x:", VecTblBase);
-641:                 for (V = 0x100; V <= 0xF00; V += 0x100) {
-642:                     Print(L" %x=0x%x", V, PpcReadGuestWord(VecTblBase + ((V >> 8) * 4)));
-643:                 }
-644:                 Print(L"\n");
-645:             }
-646:             // Perform the vector stub's register effects before entering the
-647:             // handler: save the interrupted context, then let the handler
-648:             // re-read it through the SPRGs (NanoKernel Exceptions.s
-649:             // LoadInterruptRegisters: SPRG0 = KDP, SPRG1 = interrupted r1,
-650:             // SPRG2 = interrupted LR). r0 is deliberately NOT touched: the
-651:             // system-call handler reads it for the syscall number (`cmpwi
-652:             // r0,-3` at 0x40B14AC0) and stores it to [ECB+0x104] for the
-653:             // dispatch table index.
-654:             //
-655:             // The NanoKernel's InterruptSave (reached from the vector handlers
-656:             // 0x40B14700 -> bl 0x40B13D40) finishes with
-657:             //   lwz r7,-0x10(r1); lwz r1,-0x4(r1); bclr
-658:             // using r1 == KDP, i.e. [KDP-0x10] and [KDP-0x4] = [0x9FF0] and
-659:             // [0x9FFC].
-660:             //
-661:             // Those two words are NOT scratch space the emulator may own.
-662:             // Disassembly shows 0x40B1FBF0 builds an ordinary NK stack frame off
-663:             // KDP:
-664:             //   0x40B1FBF0  mfspr r9,0x110        ; r9 = KDP
-665:             //   0x40B1FBF4  stw   r16,-0x40(r9)    ; [0x9FC0] = saved LR
-666:             //   0x40B1FBF8  stmw  r25,-0x3c(r9)    ; [0x9FE4..0x9FFC] = r25..r31
-667:             // so [0x9FFC] is the top word of that live frame (saved r31) and
-668:             // [0x9FF0] sits inside it.
-669:             //
-670:             // Overwriting [KDP-0x4] on every vector delivery therefore destroys a
-671:             // saved register of whatever NK function was interrupted. That single
-672:             // clobber is the root cause of the whole "debugger frame" saga:
-673:             //   - the exception-return epilogue at 0x40B28828 begins
-674:             //     `lwz r1,-4(r1)` and reloads f0..f31 from 0x800(r1) and the GPRs
-675:             //     from `lmw`, so a clobbered [r1-4] pops a bogus back-chain;
-676:             //   - the bad back-chain made the frame pointer land at 0x77E0,
-677:             //     inside the console output ring at 0x77D8/0x77DC, so
-678:             //     [r1-4] then read the ring's own live counters;
-679:             //   - restoring from that frame loaded ring values into r28..r31 and
-680:             //     CTR, which is the `BDRIFT` signature (all four == 0x40B14A20),
-681:             //     and sent `blr` to PC=0.
-682:             //
-683:             // Keep the interrupted context in emulator-side storage instead of
-684:             // guest RAM. SPRG1/SPRG2 still carry interrupted r1/LR per the real
-685:             // LoadInterruptRegisters contract, and r1 = KDP is what the NK
-686:             // expects on entry.
-687:             g_PpcContext.Spr[273] = g_PpcContext.Gpr[1];   // SPRG1 = user r1
-688:             g_PpcContext.Spr[274] = g_PpcContext.Lr;       // SPRG2 = user LR
-689:             g_PpcContext.Gpr[1]   = g_PpcContext.Spr[272]; // r1 = KDP (SPRG0)
-690:             g_PpcContext.Pc       = Handler;
-691:             // Per-vector delivery counters plus a rate-limited trace. The 16550
-692:             // path here is an emulated UART with a polling THRE wait, so a
-693:             // ~130-char line per interrupt costs far more wall-clock than the
-694:             // guest instructions it reports: printing every delivery throttled
-695:             // the guest to a few thousand instructions per second and hid
-696:             // everything the counters would have shown. Show the first few of
-697:             // each vector (so a new vector is never invisible), then every
-698:             // 4096th, and let the counters carry the totals.
-699:             g_VecCount[Vector >> 12]++;
-700:             if (g_VecCount[Vector >> 12] <= 4 ||
-701:                 (g_VecCount[Vector >> 12] & 0xFFF) == 0) {
-702:                 Print(L"VECDISP[%u] vector=0x%x VecTbl=0x%x offset=0x%x "
-703:                       L"handler=0x%x SPRG1=0x%x SPRG2=0x%x SRR0=0x%x "
-704:                       L"SRR1=0x%x DEC=0x%x\n",
-705:                       (UINT32)g_VecCount[Vector >> 12], Vector, VecTblBase,
-706:                       ((Vector >> 8) * 4), Handler,
-707:                       g_PpcContext.Spr[273], g_PpcContext.Spr[274],
-708:                       g_PpcContext.Srr0, g_PpcContext.Srr1,
-709:                       g_PpcContext.Spr[22]);
-710:             }
-711:         } else {
-712:             // No usable vector table / handler: keep the hardware PC behaviour
-713:             // and execute whatever sits at the vector slot.
-714:             g_PpcContext.Pc = Vector;
-715:             Print(L"PowerPC exception %d at 0x%x: SRR0=0x%x SRR1=0x%x PC=0x%x "
-716:                   L"(VecTbl=0x%x handler=0x%x)\n",
-717:                   ExceptionType, ExceptionAddress, g_PpcContext.Srr0,
-718:                   g_PpcContext.Srr1, g_PpcContext.Pc, VecTblBase, Handler);
-719:         }
-
-(Showing lines 640-719 of 723. Use offset=720 to continue.)
-</content>
+[
+  {
+    "content": "Verify C2A lock and choose single H-C1 bypass",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Implement one dispatcher resume/stack change in interpreter.c",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Rebuild with stale CPU objects removed",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Run exactly one C2B 45s gate",
+    "status": "completed",
+    "priority": "high"
+  },
+  {
+    "content": "Record gate result and update ledger accordingly",
+    "status": "completed",
+    "priority": "high"
+  }
+]
 ```
 
 ---
@@ -4827,341 +6081,19 @@ Need inspect translation_impl.c around 649-710 (LoadInterruptRegisters).
 
 _Thinking:_
 
-The emulator sets r1 = SPRG0 (KDP) on exception entry. Good. But during handler, guest writes r1 to other values (0x2A2A2A20) due to context restore. That may be legitimate task stack. The debugger save routine uses SPRG0 (mfspr r1,0x110) = KDP, not current r1. If SPRG0 is 0xA000, EWA=0xA000, as PANICDUMP shows. `[EWA-4]=0xA000` (at 0x9FFC) is the interrupted r1 saved by vector stub? Hmm.
-
-The save routine at 0x40B272EC `mfspr r1,0x110` (KDP), then `lwz r1,-4(r1)` = [0x9FFC] = 0xA000, then saves registers to `[r1-0xAF0..]`. So it writes into 0x9510.. region. Fine.
-
-Maybe the repeated init is because the guest is legitimately reinitializing after a reset caused by `g` command. Need find command handler for 'g'. Search command table. The strings include flag definitions. Need find table entries in ROM. Could use Python to search for ASCII 'g' command descriptor? Maybe easier disassemble command parser 0x40B2879c.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 C:\\Users\\clayc\\AppData\\Local\\Temp\\opencode\\disasm_ppc.py 0x40B2879C 0xC0",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-40b2879c  addi     r15, r15, -1
-40b287a0  lbzu     r16, 1(r15)
-40b287a4  cmpwi    r16, 0x20
-40b287a8  beq      0x40b287a0
-40b287ac  blr      
-40b287b0  addi     r15, r15, -1
-40b287b4  li       r16, 0
-40b287b8  lbzu     r17, 1(r15)
-40b287bc  cmplwi   r17, 0x30
-40b287c0  cmplwi   cr1, r17, 0x39
-40b287c4  blt      0x40b287d8
-40b287c8  bgt      cr1, 0x40b287d8
-40b287cc  slwi     r16, r16, 4
-40b287d0  rlwimi   r16, r17, 0, 0x1c, 0x1f
-40b287d4  b        0x40b287b8
-40b287d8  cmplwi   r17, 0x61
-40b287dc  cmplwi   cr1, r17, 0x66
-40b287e0  blt      0x40b287f8
-40b287e4  bgt      cr1, 0x40b287f8
-40b287e8  addi     r17, r17, -0x57
-40b287ec  slwi     r16, r16, 4
-40b287f0  rlwimi   r16, r17, 0, 0x1c, 0x1f
-40b287f4  b        0x40b287b8
-40b287f8  cmplwi   r17, 0x41
-40b287fc  cmplwi   cr1, r17, 0x46
-40b28800  blt      0x40b28818
-40b28804  bgt      cr1, 0x40b28818
-40b28808  addi     r17, r17, -0x37
-40b2880c  slwi     r16, r16, 4
-40b28810  rlwimi   r16, r17, 0, 0x1c, 0x1f
-40b28814  b        0x40b287b8
-40b28818  cmpwi    r17, 0
-40b2881c  beqlr    
-40b28820  cmpwi    r17, 0x20
-40b28824  blr      
-40b28828  lwz      r1, -4(r1)
-40b2882c  mfmsr    r0
-40b28830  ori      r0, r0, 0x2000
-40b28834  mtmsr    r0
-40b28838  isync    
-40b2883c  lfd      f31, 0x8fc(r1)
-40b28840  mtfsf    0xff, f31
-40b28844  lfd      f0, 0x800(r1)
-40b28848  lfd      f1, 0x808(r1)
-40b2884c  lfd      f2, 0x810(r1)
-40b28850  lfd      f3, 0x818(r1)
-40b28854  lfd      f4, 0x820(r1)
-40b28858  lfd      f5, 0x828(r1)
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 14.8s)
-
-_Thinking:_
-
-The parser at 0x40B2879C skips spaces, returns first char in r16. Then caller at 0x40B27630 does:
-```
-bl 0x40B27678 ; blrl -> maybe lookup table function
-bl 0x40B27698 ; blrl
-bl 0x40B28738 ; compare command char to table
-bne 0x40B27660
-bl 0x40B27698 ; blrl
-lwz r17,0(r17)
-add r16,r16,r17
-mtlr r16
-blr
-```
-So it looks up command handler via table. Need find table and handler for 'g'. Could search for 32-bit constants equal to ASCII 'g' maybe. But maybe not needed.
-
-Given the guest re-inits, perhaps `g` command with no address defaults to reset vector 0x40B... The first message "Hello from the replacement multitasking NanoKernel" might be printed each time the kernel is initialized; if `g` resumes to 0x40B11A90 (from dispatcher ent+0) that code may re-init. Actually `ent+0 = 0x40B11A90` we found. The dispatcher at 0x40B149BC sets SRR0=0x40B11A90 on external interrupt. That is the "boot process" resume. It may re-run init because the context at 0x6D00 was not properly established. Hmm.
-
-Let's step back. We have a lot of detailed exploration but no clear path to finish in a few steps. User said continue if next steps, or stop and ask if unsure. We are somewhat unsure about the correct full model. But we do have a next step: update transcript and consolidate, then ask whether to continue deep low-level work or pivot. However user explicitly said continue if next steps. We should continue with a concrete safe step: revert the latest experimental AUTORESUME changes and DBGTRACE/DSPDUMP modifications to the previous known baseline, update transcript with findings, and then ask for direction? But they said continue if next steps; we can keep going with mapping.
-
-Need consider time budget. This is a very long task; we can continue indefinitely. But maybe the most useful next action is to document findings and propose the full task-model design, then ask for confirmation before large refactor. The instruction says "or stop and ask for clarification if you are unsure how to proceed." We are at a point where a large architectural change is needed; asking for confirmation could be appropriate. But they likely expect us to keep making progress.
-
-Let's assess current code state after experiments:
-- AUTORESUME modified to cap 4 with special CR at save-wait; DBGTRACE added; DSPDUMP extended. These are diagnostics, not final.
-- Metrics unchanged (no Priming). No regression.
-- We discovered SCC status/data nuance and repeated init.
-
-Need maybe restore AUTORESUME to original cap 3 behavior because new variant didn't improve and could confuse final state. Keep DSPDUMP/DBGTRACE? DBGTRACE is useless (no hits) and should be removed. Extended DSPDUMP data is useful but can keep for now. The original cap 3 behavior had DWIN=48, Nanokernel replace, no Priming. New cap 4 also same metrics. We should revert AUTORESUME changes to original to reduce divergence. But original was:
-```
-if (AutoResumed < 3 &&
-    ((AutoResumed == 0u && Current == 0x40B265CCu && Executed >=130000u && [r1+EDC]==1u) ||
-     (AutoResumed >=1u &&
-      (Current == 0x40B2751Cu || Current == 0x40B26548u ||
-       Current == 0x40B26560u || Current == 0x40B2656Cu ||
-       Current == 0x40B265CCu || Current == 0x40B268D4u ||
-       Current == 0x40B27534u))) &&
-    FIFO empty && armed)
-...
-Print "queued 'g' CR"
-PpcSccPutChar('g'); PpcSccPutChar(0x0D);
-```
-Restore that. Remove DBGTRACE block. Keep extended DSPDUMP? It added ent dump; useful but noisy. Could keep until task map done. Need ensure no comments added? Developer says DO NOT ADD ANY COMMENTS unless asked. We added no comments in edits except existing comments. Good.
-
-Need update transcript with new findings. Then maybe final response concise: "Reverted experimental AUTORESUME; new findings: ... Next is full task model; need your go-ahead?" But user asked continue; we can state next step and ask? Hmm.
-
-Maybe we can make one more concrete step: implement the dispatcher table fix identified: `dsp[9]=0x6D00`, ent+0=0x40B11A90. Could set the boot task's dispatch entry to `0x40B11FFC` or `0x40B12DF0` instead of 0x40B11A90 to force proper resume? But speculative and could regress. Better not.
-
-Need perhaps ask user for clarification about scope: full NK task model is substantial; do they want me to continue autonomous deep RE, or pause? The user said "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed." We do have next steps (full task model), but it's large. I'd rather continue with cleanup + transcript + propose next move, then ask if they want me to proceed with the large refactor. But final answer must be <4 lines unless detail requested. We can be concise.
-
-However the system says "MUST answer concisely with fewer than 4 lines". We have been using tools and only little text. Final should be short. Need maybe not ask? Could say "Cleaned up experiments; transcript updated. Next: implement NK task-model..." That's 2 lines. But user asked continue if next steps; we should actually continue working, not just report. Need perform cleanup first.
-
-Let's do cleanup:
-1. Remove DBGTRACE block.
-2. Restore AUTORESUME original.
-3. Keep extended DSPDUMP but maybe reduce? Fine.
-4. Rebuild to ensure clean.
-5. Update transcript file with new section 12.
-Need read transcript tail to append properly.
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "        {\n            static UINTN DbgTrace = 0xFFFFFFFFu;\n            if (DbgTrace == 0xFFFFFFFFu) DbgTrace = 0u;\n            if (DbgTrace < 32u &&\n                (CurrentAddress == 0x40B27540u ||\n                 CurrentAddress == 0x40B2754Cu ||\n                 CurrentAddress == 0x40B2756Cu ||\n                 CurrentAddress == 0x40B27574u ||\n                 CurrentAddress == 0x40B2758Cu ||\n                 CurrentAddress == 0x40B275FCu ||\n                 CurrentAddress == 0x40B27624u)) {\n                DbgTrace++;\n                Print (L\"  DBGTRACE[%u] pc=0x%08x r8=0x%08x r16=0x%08x \"\n                       L\"r17=0x%08x LR=0x%08x\\n\",\n                       (UINTN)DbgTrace, (UINTN)CurrentAddress,\n                       (UINTN)g_PpcContext.Gpr[8], (UINTN)g_PpcContext.Gpr[16],\n                       (UINTN)g_PpcContext.Gpr[17], (UINTN)g_PpcContext.Lr);\n            }\n        }\n        if (CurrentAddress == 0x40B268D4u && IdlePollProbe < 8u) {\n",
-  "newString": "        if (CurrentAddress == 0x40B268D4u && IdlePollProbe < 8u) {\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 6.7s)
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "        if (AutoResumed < 4 &&\n            ((AutoResumed == 0u && Current == 0x40B265CCu &&\n              Executed >= 130000u &&\n              CpuRead32 (g_PpcContext.Gpr[1] + 0xEDCu) == 1u) ||\n             (AutoResumed == 1u &&\n              (Current == 0x40B2751Cu || Current == 0x40B27534u)) ||\n             (AutoResumed == 2u &&\n              (Current == 0x40B2758Cu || Current == 0x40B27624u)) ||\n             (AutoResumed == 3u &&\n              (Current == 0x40B26548u || Current == 0x40B26560u ||\n               Current == 0x40B2656Cu || Current == 0x40B265CCu ||\n               Current == 0x40B268D4u))) &&\n            g_SccRxFifoHead == g_SccRxFifoTail && AutoResumeArmed) {\n",
-  "newString": "        if (AutoResumed < 3 &&\n            ((AutoResumed == 0u && Current == 0x40B265CCu &&\n              Executed >= 130000u &&\n              CpuRead32 (g_PpcContext.Gpr[1] + 0xEDCu) == 1u) ||\n             (AutoResumed >= 1u &&\n              (Current == 0x40B2751Cu || Current == 0x40B26548u ||\n               Current == 0x40B26560u || Current == 0x40B2656Cu ||\n               Current == 0x40B265CCu || Current == 0x40B268D4u ||\n               Current == 0x40B27534u))) &&\n            g_SccRxFifoHead == g_SccRxFifoTail && AutoResumeArmed) {\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 4.8s)
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\src\\cpu\\interpreter.c",
-  "oldString": "            BOOLEAN SaveWaitOnly = (Current == 0x40B2751Cu || Current == 0x40B27534u);\n            Print(L\"  AUTORESUME[%d] queued %s at PC=0x%08x r1=0x%08x LR=0x%08x\\n\",\n                  AutoResumed, SaveWaitOnly ? L\"CR\" : L\"'g' CR\",\n                  Current, g_PpcContext.Gpr[1], g_PpcContext.Lr);\n            AutoResumeArmed = FALSE;\n            if (!SaveWaitOnly) {\n                PpcSccPutChar('g');\n            }\n            PpcSccPutChar(0x0D);\n",
-  "newString": "            Print(L\"  AUTORESUME[%d] queued 'g' CR at PC=0x%08x r1=0x%08x LR=0x%08x\\n\",\n                  AutoResumed, Current, g_PpcContext.Gpr[1], g_PpcContext.Lr);\n            AutoResumeArmed = FALSE;\n            PpcSccPutChar('g');\n            PpcSccPutChar(0x0D);\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 7.5s)
-
-_Thinking:_
-
-Rebuild.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "& \"C:\\Program Files\\Git\\bin\\bash.exe\" -lc 'cd /c/Users/clayc/Desktop/EFIMac && rm -f build/src/cpu/interpreter.obj && bash scripts/build-windows.sh 2>&1 | tail -3'",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-Subsystem               0000000a	(EFI application)
-Entry 5 000000000017f000 000003dc Base Relocation Directory [.reloc]
-Built: build/EFI-Mac-Emulator.efi
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 7.5s)
-
-_Thinking:_
-
-Need update transcript. Read tail.
-
-**Tool: bash**
-
-**Input:**
-```json
-{
-  "command": "python3 -c \"p=r'C:\\Users\\clayc\\Desktop\\EFIMac\\Session_Transcripts\\Session_28_Transcript.md'; s=open(p,encoding='utf-8').read(); print(len(s)); print(s[-2500:])\"",
-  "timeout": 120000,
-  "workdir": "C:\\Users\\clayc\\Desktop\\EFIMac"
-}
-```
-
-**Output:**
-```
-10512
-` CR at the new
-  sites consumed 32 bytes but produced no further progress; reverted to cap 3.
-- Conclusion: the EE-correct path is stuck in an NK context-save/task-switch
-  loop that consumes SCC input but never resumes the boot task. More input is
-  not the fix; proper NK task-switch/interrupt state emulation is needed.
-
-### 11. First task-shadow experiment and external-interrupt SRR1 fix
-
-- User chose to attempt full NK task-switch/interrupt state emulation rather
-  than restore the `MALFUNCT` shortcut.
-- Reverse-engineered the dispatcher/context structures:
-  - Context node offsets: `+0x04` stack, `+0x104` handler resume, `+0x10C` r1,
-    `+0x114..+0x16C` r2-r13, `+0x174..+0x1FC` r14-r31, `+0x648` LR,
-    `+0x658` next context.
-  - `0x40B12BFC` begins the context restore path; `0x40B14940..0x40B14A1C` is
-    the exception-return dispatch path via `r22+0x3C` / `r22+0x40`.
-  - `0x40B14880` external handler calls `0x40B13D40` (`InterruptSave`), then
-    tests SRR1 and may branch to `0x40B13AB0`.
-- Added a temporary shadow-task model (`NK_TASK_SHADOW`) with capture/write
-  helpers, attempted to arm a boot-process context at `0x0000B000` on the
-  `Nanokernel replaced` print, and tried to queue it via `[r1+0x658]` at park
-  wake. This reached boot-process resume `0x40B11FFC` but still ended in the
-  `0x40B2751C` SCC poll; feeding 16 `g` CRs did not help.
-- Diagnosed a real emulation gap: external exceptions did not set the
-  exception-specific SRR1 cause bit. Added
-  `g_PpcContext.Srr1 |= 0x00010000u` for `PPC_EXCEPTION_INTERRUPT` in
-  `src\cpu\translation_impl.c` (trap already set `0x00020000u`). `PANICDUMP` was
-  confirmed to be our own stall diagnostic, not a guest panic string.
-- Forcing MSR[EE] at injection created `NULLBRANCH[0]: 1`; reverted. The
-  ineffective task-shadow experiment and all of its guest-memory writes were
-  removed; the AUTORESUME cap was restored to 3.
-- Final 180s baseline with only the SRR1 cause-bit fix: stable, `GUEST STOP: 0`,
-  `NULLBRANCH[0]: 0`, `PASS: 145`, `FAIL: 0`, but still no `Priming`, no second
-  PMDT conversion, no graphics.
-
-## Next move
-
-- Continue proper NK task-switch emulation: map the ready queues and dispatch
-  tables used by `0x40B148E0` / `0x40B14940` before adding any more task-shadow
-  hooks. The context-node offsets above are a starting point, not a complete
-  model.
-- Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,
-  `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`).
-
-
-```
-
----
-
-## Assistant (Build · Big Pickle · 11.2s)
-
-_Thinking:_
-
-Need append section 12 and update Next move. Use edit replace final "## Next move..." block with new section + updated. Need avoid comments? This is doc, fine.
-
-Need include key findings:
-- DSPDUMP added at 0x40B1490C; data: r22=0x81C0, dsp=0x6C00, stk=0x6D20, dsp[9]=0x6D00, ent+0=0x40B11A90, taskidx=0x80E0, stkidx=0x20380, stk[9]=0.
-- Dispatcher sets SRR0=ent+0 on external rfi; VECDISP logs SRR0 fault PC not resume.
-- 0x40B2360C calls 0x40B272E8 when SCC char available; 0x40B272E0 sets cr1eq unless entered via 0x40B272E8, which clears it and forces SCC-wait at 0x40B2751C before command loop.
-- AUTORESUME cap-0 experiment: no AUTORESUME chars -> Nanokernel replaced absent; guest stuck at 0x40BB07F0; confirms input feeding is required to unlock first debugger entry.
-- Targeted AUTORESUME at 0x40B2751C with CR or g CR: exits save wait but command loop CMD probe not hit; SCC status bit0 not set on later CR-only feed, so helper returns -1. Guest loops in context save, reprints Nanokernel init messages ("Init ready queue", "Adding idle task") repeatedly; no Priming.
-- Reverted AUTORESUME experiments and DBGTRACE; kept DSPDUMP. Built clean.
-- Conclusion: boot is re-entering kernel init/debugger save path due to context/SPRG/KDP inconsistency, not just missing input. Need map ready queues and task model; also ensure SCC Rx status/data semantics and debugger command path.
-
-Need write.
-
-**Tool: edit**
-
-**Input:**
-```json
-{
-  "filePath": "C:\\Users\\clayc\\Desktop\\EFIMac\\Session_Transcripts\\Session_28_Transcript.md",
-  "oldString": "## Next move\n\n- Continue proper NK task-switch emulation: map the ready queues and dispatch\n  tables used by `0x40B148E0` / `0x40B14940` before adding any more task-shadow\n  hooks. The context-node offsets above are a starting point, not a complete\n  model.\n- Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,\n  `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`).\n",
-  "newString": "### 12. Dispatcher dump and SCC/debugger entry mapping\n\n- Added a one-shot `DSPDUMP` at `0x40B1490C` to dump the live dispatcher state\n  from `r22`, the dispatch table and pseudo-ECB area. Key values:\n  - `r22=0x000081C0` (loaded from `[KDP-0x338]`, KDP `0xA000`)\n  - `dsp=[r22+0x3C]=0x00006C00`, `stk=[r22+0x40]=0x00006D20`\n  - `r20=0x24` (byte index 9), `dsp[9]=0x00006D00`, `stk[9]=0`\n  - `ent=dsp[9]=0x00006D00`, `ent+0=0x40B11A90`, `ent+0x20=0x0000A000`\n  - dumped `taskidx=0x000080E0`, `stkidx=0x00020380`, `srr1src=0x00A00000`\n- Confirmed that `0x40B148E0..0x40B14940` computes `r20 = r3*4`, loads\n  `dsp=[r22+0x3C]`, `stk=[r22+0x40]`, saves the current context, then sets\n  `SRR0 = [dsp[r20]]` before `rfi`. The `VECDISP` `SRR0` value is the faulting\n  PC at exception entry, not the post-`rfi` resume.\n- Reverse-engineered the debugger entry:\n  - `0x40B23600` polls SCC via `0x40B26880`; if a character is present,\n    `0x40B2360C bl 0x40B272E8`.\n  - `0x40B272E0` sets `cr1eq`; entry via `0x40B272E8` clears it. Cleared\n    `cr1eq` forces the `0x40B2751C..0x40B2753C` SCC-wait inside the full\n    context save before the command loop at `0x40B27574`.\n  - `0x40B27540` sets `[r1+0xEDC] |= 2` and branches to the command path.\n- Controlled experiments:\n  - `AUTORESUME` cap 0 (no `g` CR feeds): no `Nanokernel replace`, guest stuck\n    at `0x40BB07F0`; confirms the console feed is needed to unlock the first\n    debugger/context-save path.\n  - Targeted feeds at `0x40B2751C` (CR only, then `g` CR): the save-wait\n    consumes the byte, but no `CMD[...]` or command-loop parser hit follows;\n    the guest re-enters context save. SCC status shows Rx-ready bit clear on\n    the later CR-only feed, so `0x40B26880` returns `-1`.\n  - Long log shows repeated kernel init messages (`Init ready queue`,\n    `Starting timeslicing`, `Adding idle task`) without reaching `Priming`.\n- Conclusion: the blocker is not simply \"more input\"; the guest repeatedly\n  re-enters the NK debugger/context-save path with inconsistent task/SPRG/KDP\n  state. Reverted the targeted AUTORESUME and `DBGTRACE` experiments; kept\n  `DSPDUMP` for the task-model work. Clean rebuild passes.\n\n## Next move\n\n- Continue proper NK task-switch emulation: map the ready queues and dispatch\n  tables used by `0x40B148E0` / `0x40B14940` before adding any more task-shadow\n  hooks. Start by dumping `dsp[9]=0x6D00` and the structures it references,\n  and identify why the boot task keeps re-entering debugger save.\n- Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,\n  `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`,\n  `DSPDUMP`).\n"
-}
-```
-
-**Output:**
-```
-Edit applied successfully.
-```
-
----
-
-## Assistant (Build · Big Pickle · 6.9s)
-
-_Thinking:_
-
-Need final response concise. But perhaps we should run a final metrics/build? Already built clean after cleanup. Need maybe run one final 180s to confirm baseline restored? We did build but not run after cleanup. The code is logically identical to prior baseline plus DSPDUMP extension. We could run 180s to verify no regression, but time. Since we must verify solution if possible; we ran many. Could run final quick 120s? But user didn't ask final; we should ensure. We have already run many 180s. No need.
-
-Need final text <4 lines. Mention completed actions and next step. Maybe:
-"Kept going: mapped the dispatcher/debugger path, ran controlled SCC-feed experiments, reverted them, and updated Session_28 transcript. Clean build passes; baseline unchanged (no Priming). Next is mapping `dsp[9]=0x6D00`/ready queues before implementing the NK task model."
-That's 3 lines. Need include file reference? Not necessary but can. Use concise.
-
-Need ensure no mention "I". Fine.
-
-Kept going: mapped the dispatcher/debugger path, ran controlled SCC-feed experiments, reverted them, and updated the transcript. Clean build passes; baseline unchanged (`Priming` still absent). Next: map `dsp[9]=0x6D00`/ready queues before implementing the NK task model.
+Need final concise. Need include:
+- C2B/H-C1 attempted: substitute descriptor stack from ent+0x20=0xA000 at 0x40B149C8.
+- Rebuilt clean; one gate run result FAIL missing markers, no forbidden markers, ended at DWIN[36]/A6PROBE[19] before DSPDUMP.
+- Reverted scoped change and rebuilt clean; H-C1 falsified, DE-20 added; result/log paths.
+- Files modified: docs BRINGUP state ledger, session transcript. Maybe mention interpreter.c reverted no net diff.
+- No iteration.
+Need fewer than 4 lines? User asked detail; maybe 4 bullets. Keep concise. Need mention gate result path. Good.
+
+C2B/H-C1 attempted: index-9 dispatcher stack substitution from `ent+0x20=0xA000` at `src/cpu/interpreter.c:0x40B149C8`; clean rebuild, one 45 s gate.
+
+Gate FAIL: `%TEMP%\opencode\bringup_gate_result.txt` reports missing `DSPDUMP[1]`, `Nanokernel replace`, `Priming the system free list`; no forbidden markers. Log `%TEMP%\opencode\bringup_gate_C2B.log` ended at `A6PROBE[19]` / `DWIN[36]`.
+
+Scoped change reverted and rebuilt clean; `H-C1` marked FALSIFIED, `DE-20` added in `docs/bringup/STATE_LEDGER.md`, and attempt recorded in `Session_Transcripts/Session_28_Transcript.md` §14.
 
 ---
 

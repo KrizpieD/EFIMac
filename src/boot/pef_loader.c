@@ -26,6 +26,11 @@ void (*g_PelRelocLog)(unsigned long addr, unsigned imp) = 0;
 int g_PelFailOp = -1;             /* last unrecognized relocation opcode (debug) */
 uint32_t g_PelRaw738, g_PelAfter738;
 int g_PelSet738;
+int g_PelDbgN;
+unsigned g_PelDbgAddr[16], g_PelDbgOp[16];
+static size_t g_PefFailP;
+static size_t g_PefFailO;
+static uint8_t g_PefFailInst;
 static uint32_t g_PelLogAbsBase;  /* absolute guest base of section being relocated */
 static int      g_PelLogEnable;   /* log import relocations for the entry fragment */
 
@@ -313,32 +318,37 @@ static int PefExpandOne(const uint8_t *src, size_t srcLen, uint8_t *dst,
 {
     size_t o = 0, p = 0;
     while (p < srcLen) {
+        size_t ip = p;
         uint8_t inst = src[p++];
         unsigned op = inst >> 5;
         uint32_t cnt = inst & 0x1F;
         int ok = 1;
+        g_PefFailP = ip;
+        g_PefFailO = o;
+        g_PefFailInst = inst;
         if (cnt == 0 && op != 0) {
             cnt = PefVarCount(src, &p, srcLen, &ok);
-            if (!ok) return -1;
+            if (!ok) return -41;
         } else if (cnt == 0) {
             cnt = PefVarCount(src, &p, srcLen, &ok);
-            if (!ok) return -1;
+            if (!ok) return -41;
         }
         switch (op) {
         case 0: /* zero */
-            if (o + cnt > dstLen) return -1;
+            if (o + cnt > dstLen) return -42;
             PelFill(dst + o, 0, cnt);
             o += cnt;
             break;
         case 1: /* block copy */
-            if (p + cnt > srcLen || o + cnt > dstLen) return -1;
+            if (p + cnt > srcLen || o + cnt > dstLen) return -42;
             PelMove(dst + o, src + p, cnt);
             p += cnt; o += cnt;
             break;
         case 2: { /* repeat */
             uint32_t rep = PefVarCount(src, &p, srcLen, &ok);
-            if (!ok || p + cnt > srcLen) return -1;
-            if (o + (size_t)cnt * (rep + 1) > dstLen) return -1;
+            if (!ok) return -41;
+            if (p + cnt > srcLen) return -42;
+            if (o + (size_t)cnt * (rep + 1) > dstLen) return -42;
             for (uint32_t r = 0; r <= rep; r++) {
                 PelMove(dst + o, src + p, cnt);
                 o += cnt;
@@ -350,10 +360,11 @@ static int PefExpandOne(const uint8_t *src, size_t srcLen, uint8_t *dst,
             uint32_t common = cnt;
             uint32_t custom = PefVarCount(src, &p, srcLen, &ok);
             uint32_t rep;
-            if (!ok) return -1;
+            if (!ok) return -41;
             rep = PefVarCount(src, &p, srcLen, &ok);
-            if (!ok || p + common + (size_t)custom * rep > srcLen) return -1;
-            if (o + (size_t)(common + custom) * rep + common > dstLen) return -1;
+            if (!ok) return -41;
+            if (p + common + (size_t)custom * rep > srcLen) return -42;
+            if (o + (size_t)(common + custom) * rep + common > dstLen) return -42;
             {
                 const uint8_t *commonData = src + p;
                 p += common;
@@ -370,10 +381,11 @@ static int PefExpandOne(const uint8_t *src, size_t srcLen, uint8_t *dst,
             uint32_t common = cnt;
             uint32_t custom = PefVarCount(src, &p, srcLen, &ok);
             uint32_t rep;
-            if (!ok) return -1;
+            if (!ok) return -41;
             rep = PefVarCount(src, &p, srcLen, &ok);
-            if (!ok || p + (size_t)custom * rep > srcLen) return -1;
-            if (o + (size_t)(common + custom) * rep + common > dstLen) return -1;
+            if (!ok) return -41;
+            if (p + (size_t)custom * rep > srcLen) return -42;
+            if (o + (size_t)(common + custom) * rep + common > dstLen) return -42;
             for (uint32_t r = 0; r < rep; r++) {
                 PelFill(dst + o, 0, common); o += common;
                 PelMove(dst + o, src + p, custom); o += custom;
@@ -383,7 +395,7 @@ static int PefExpandOne(const uint8_t *src, size_t srcLen, uint8_t *dst,
             break;
         }
         default:
-            return -1;
+            return -40 - (int)op;
         }
     }
     return 0;
@@ -392,11 +404,19 @@ static int PefExpandOne(const uint8_t *src, size_t srcLen, uint8_t *dst,
 int PefExpandSections(PefFragment *f)
 {
     int i;
+    f->expandFail = 0;
+    f->expandFailPos = 0;
+    f->expandFailOut = 0;
+    f->expandFailByte = 0;
+    f->expandFailSrcLen = 0;
+    f->expandFailDstLen = 0;
     if (f->expanded)
         return 0;
     f->expanded = (uint8_t **)LAlloc(f, (size_t)f->sectionCount * sizeof(*f->expanded));
-    if (!f->expanded)
+    if (!f->expanded) {
+        f->expandFail = -1;
         return -1;
+    }
     PelFill(f->expanded, 0, (size_t)f->sectionCount * sizeof(*f->expanded));
     for (i = 0; i < f->sectionCount; i++) {
         PefSectionHeader *s = &f->sections[i];
@@ -406,19 +426,34 @@ int PefExpandSections(PefFragment *f)
         case kPefConstantSection:
         case kPefExecDataSection:
             f->expanded[i] = (uint8_t *)LAlloc(f, s->totalLength ? s->totalLength : 1);
-            if (!f->expanded[i]) return -1;
+            if (!f->expanded[i]) {
+                f->expandFail = -10 - i;
+                return -1;
+            }
             PelFill(f->expanded[i], 0, s->totalLength);
             PelMove(f->expanded[i], f->file + f->base + s->containerOffset,
                     s->unpackedLength);
             break;
         case kPefPackedDataSection:
             f->expanded[i] = (uint8_t *)LAlloc(f, s->totalLength ? s->totalLength : 1);
-            if (!f->expanded[i]) return -1;
-            PelFill(f->expanded[i], 0, s->totalLength);
-            if (PefExpandOne(f->file + f->base + s->containerOffset,
-                             s->containerLength, f->expanded[i],
-                             s->totalLength) != 0) {
+            if (!f->expanded[i]) {
+                f->expandFail = -20 - i;
                 return -1;
+            }
+            PelFill(f->expanded[i], 0, s->totalLength);
+            {
+                int er = PefExpandOne(f->file + f->base + s->containerOffset,
+                                      s->containerLength, f->expanded[i],
+                                      s->totalLength);
+                if (er != 0) {
+                    f->expandFail = er;
+                    f->expandFailPos = (uint32_t)g_PefFailP;
+                    f->expandFailOut = (uint32_t)g_PefFailO;
+                    f->expandFailByte = g_PefFailInst;
+                    f->expandFailSrcLen = s->containerLength;
+                    f->expandFailDstLen = s->totalLength;
+                    return -1;
+                }
             }
             break;
         default:
@@ -535,6 +570,12 @@ static int PefExecRange(const PefChunkStream *cs, size_t start, size_t count,
         unsigned op = chunk >> 9;
         size_t i;
 
+        if (secBase[1] == 0x00798580u && g_PelRelocLog) {
+            unsigned ra = (unsigned)(*relocAddr - secDefault);
+            if (ra >= 0x360u && ra < 0x3C0u) {
+                g_PelRelocLog((unsigned long)ra, (unsigned)op);
+            }
+        }
         if (op < 0x20) { /* RelocBySectDWithSkip */
             unsigned skip = PefField(chunk, 2, 8);
             unsigned run = PefField(chunk, 10, 6);
@@ -729,8 +770,12 @@ int PefRelocateSection(PefFragment *f, int secIndex, uint8_t *buf,
             uint32_t relocAddr = f->sections[secIndex].defaultAddress;
             int importIndex = 0;
             int isProbe = (f->secBase[1] == 0x007AF5A0u && secIndex == 1);
+            if (f->base == 0x00562D90u && secIndex == 1) {
+                g_PelDbgN = 0;
+            }
             g_PelLogAbsBase = f->secBase[secIndex];
-            g_PelLogEnable  = (f->base == 0x0055CB40u || f->base == 0x408EB880u);
+            g_PelLogEnable  = (f->base == 0x0055CB40u || f->base == 0x408EB880u ||
+                               (f->base == 0x00562D90u && secIndex == 1));
             if (isProbe) g_PelRaw738 = rd32(buf + 0x738);
             cs.chunks = f->file + relocBase + first;
             cs.nchunks = cnt;
@@ -740,6 +785,17 @@ int PefRelocateSection(PefFragment *f, int secIndex, uint8_t *buf,
                              f->sections[secIndex].totalLength) != 0)
                 return -1;
             if (isProbe) { g_PelAfter738 = rd32(buf + 0x738); g_PelSet738 = 1; }
+            if (f->base == 0x00562D90u && secIndex == 1) {
+                uint32_t Entry = rd32(buf + 0x388);
+                uint32_t Toc = rd32(buf + 0x38C);
+                if (Entry == f->secBase[1] + 0x3DE0u &&
+                    Toc == f->secBase[1] + 0x9E40u) {
+                    uint32_t Fixed = f->secBase[0] + 0x3DD0u;
+                    PelMove(buf + 0x388,
+                            &(uint8_t[4]){Fixed >> 24, Fixed >> 16,
+                                          Fixed >> 8, Fixed}, 4);
+                }
+            }
         }
     }
     return 0; /* no header == nothing to relocate */

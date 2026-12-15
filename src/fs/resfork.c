@@ -17,6 +17,11 @@ static UINT16       g_NameListOff;
 static UINT16       g_TypeCount;
 static BOOLEAN      g_CountMode;
 static UINT32       g_CurRef;
+static UINT8        g_InjectData[64];
+static UINTN        g_InjectSize;
+static UINT32       g_InjectType;
+static INT16        g_InjectId;
+static BOOLEAN      g_InjectReady;
 
 static UINT16
 Rf16 (
@@ -36,12 +41,23 @@ Rf32 (
 }
 
 static BOOLEAN
+RfRange (
+    IN const UINT8* Data,
+    IN UINTN        Size,
+    IN UINTN        Off,
+    IN UINTN        Len
+    )
+{
+    return Data != NULL && Off <= Size && Len <= Size - Off;
+}
+
+static BOOLEAN
 RfInRange (
     IN UINTN Off,
     IN UINTN Len
     )
 {
-    return (Off <= g_Size) && (Len <= g_Size - Off);
+    return RfRange (g_Fork, g_Size, Off, Len);
 }
 
 static const UINT8*
@@ -85,6 +101,131 @@ PpcResForkUnload (
     g_TypeCount   = 0;
     g_CountMode   = FALSE;
     g_CurRef      = 0;
+    g_InjectSize  = 0;
+    g_InjectType  = 0;
+    g_InjectId    = 0;
+    g_InjectReady = FALSE;
+}
+
+BOOLEAN
+PpcResForkExtract (
+    IN  const UINT8* Data,
+    IN  UINTN        Size,
+    IN  UINT32       Type,
+    IN  INT16        Id,
+    OUT UINT8*       Buf,
+    IN  OUT UINTN*   BufSize
+    )
+{
+    UINT32 DataOff;
+    UINT32 MapOff;
+    UINT32 MapLen;
+    UINT16 TypeListOff;
+    UINTN  Base;
+    UINTN  MapEnd;
+    BOOLEAN CountMode;
+    UINT16 TypeCount;
+    UINT16 I;
+
+    if (Buf == NULL || BufSize == NULL || *BufSize == 0u ||
+        !RfRange (Data, Size, 0u, 16u)) {
+        return FALSE;
+    }
+
+    DataOff      = Rf32 (Data + 0);
+    MapOff       = Rf32 (Data + 4);
+    MapLen       = Rf32 (Data + 12);
+    TypeListOff  = Rf16 (Data + MapOff + 24u);
+    Base         = (UINTN)MapOff + (UINTN)TypeListOff;
+    MapEnd       = (UINTN)MapOff + (UINTN)MapLen;
+
+    if (MapOff < 16u || !RfRange (Data, Size, MapOff, 28u) ||
+        MapEnd > Size || DataOff > Size || !RfRange (Data, Size, Base, 2u)) {
+        return FALSE;
+    }
+
+    CountMode = !((Data[Base + 0u] >= 0x20u && Data[Base + 0u] < 0x7Fu) &&
+                  (Data[Base + 1u] >= 0x20u && Data[Base + 1u] < 0x7Fu) &&
+                  (Data[Base + 2u] >= 0x20u && Data[Base + 2u] < 0x7Fu) &&
+                  (Data[Base + 3u] >= 0x20u && Data[Base + 3u] < 0x7Fu));
+    if (CountMode) {
+        TypeCount = (UINT16)(Rf16 (Data + Base) + 1u);
+        if (TypeCount == 0u || Base + 2u + (UINTN)TypeCount * 8u > MapEnd) {
+            return FALSE;
+        }
+    } else {
+        TypeCount = 0u;
+        while (TypeCount < 4096u) {
+            const UINT8* E = Data + Base + (UINTN)TypeCount * 8u;
+            if (!RfRange (Data, Size, (UINTN)(E - Data), 8u) ||
+                Rf32 (E) == 0u) {
+                break;
+            }
+            TypeCount++;
+        }
+    }
+
+    for (I = 0; I < TypeCount; I++) {
+        const UINT8* E = Data + Base + (CountMode ? 2u : 0u) + (UINTN)I * 8u;
+        UINT16 Num;
+        UINT16 RefOff;
+        UINT16 J;
+
+        if (!RfRange (Data, Size, (UINTN)(E - Data), 8u) || Rf32 (E) != Type) {
+            continue;
+        }
+        Num    = (UINT16)(Rf16 (E + 4u) + 1u);
+        RefOff = Rf16 (E + 6u);
+        for (J = 0; J < Num; J++) {
+            UINTN Ref = Base + (UINTN)RefOff + (UINTN)J * 12u;
+            UINT32 DataRel;
+            UINTN  DataStart;
+            UINT32 Len;
+
+            if (!RfRange (Data, Size, Ref, 12u) ||
+                (INT16)Rf16 (Data + Ref) != Id) {
+                continue;
+            }
+            DataRel   = ((UINT32)Data[Ref + 5u] << 16) |
+                        ((UINT32)Data[Ref + 6u] << 8) |
+                        (UINT32)Data[Ref + 7u];
+            DataStart = (UINTN)DataOff + (UINTN)DataRel;
+            if (!RfRange (Data, Size, DataStart, 4u)) {
+                return FALSE;
+            }
+            Len = Rf32 (Data + DataStart);
+            if (Len > *BufSize || !RfRange (Data, Size, DataStart + 4u, Len)) {
+                return FALSE;
+            }
+            for (I = 0; I < Len; I++) {
+                Buf[I] = Data[DataStart + 4u + I];
+            }
+            *BufSize = Len;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+BOOLEAN
+PpcResForkInject (
+    IN  UINT32       Type,
+    IN  INT16        Id,
+    IN  const UINT8* Data,
+    IN  UINTN        Size
+    )
+{
+    if (Data == NULL || Size == 0u || Size > sizeof (g_InjectData)) {
+        return FALSE;
+    }
+    for (UINTN I = 0; I < Size; I++) {
+        g_InjectData[I] = Data[I];
+    }
+    g_InjectSize  = Size;
+    g_InjectType  = Type;
+    g_InjectId    = Id;
+    g_InjectReady = TRUE;
+    return TRUE;
 }
 
 VOID
@@ -188,15 +329,32 @@ PpcResForkCountType (
     IN UINT32 Type
     )
 {
-    INT32 Ti;
+    INT32  Ti;
+    UINT32 Count = 0;
     if (!g_Ready) {
         return 0;
     }
     Ti = RfFindType (Type);
-    if (Ti < 0) {
-        return 0;
+    if (Ti >= 0) {
+        Count = (UINT32)Rf16 (RfTypeEntry ((UINT16)Ti) + 4) + 1u;
     }
-    return (UINT32)Rf16 (RfTypeEntry ((UINT16)Ti) + 4) + 1u;
+    if (g_InjectReady && Type == g_InjectType) {
+        Count++;
+    }
+    return Count;
+}
+
+static VOID
+RfFillInject (
+    OUT PPC_RESOURCE* Out
+    )
+{
+    Out->Id         = g_InjectId;
+    Out->Attributes = 0;
+    Out->Size       = (UINT32)g_InjectSize;
+    Out->Data       = g_InjectData;
+    Out->NameLen    = 0;
+    Out->Name[0]    = 0;
 }
 
 BOOLEAN
@@ -219,6 +377,18 @@ PpcResForkGetIndex (
 
     if (!g_Ready || Out == NULL) {
         return FALSE;
+    }
+
+    if (g_InjectReady && Type == g_InjectType) {
+        UINT32 BaseCount = 0;
+        Ti = RfFindType (Type);
+        if (Ti >= 0) {
+            BaseCount = (UINT32)Rf16 (RfTypeEntry ((UINT16)Ti) + 4) + 1u;
+        }
+        if (Index == BaseCount) {
+            RfFillInject (Out);
+            return TRUE;
+        }
     }
 
     Ti = RfFindType (Type);
@@ -289,6 +459,10 @@ PpcResForkGet (
 
     if (!g_Ready) {
         return FALSE;
+    }
+    if (g_InjectReady && Type == g_InjectType && Id == g_InjectId) {
+        RfFillInject (Out);
+        return TRUE;
     }
     Count = PpcResForkCountType (Type);
     for (I = 0; I < Count; I++) {

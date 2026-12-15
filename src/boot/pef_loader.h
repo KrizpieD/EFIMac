@@ -123,6 +123,12 @@ typedef struct {
     /* Host image of each instantiated section, expanded to totalLength.
        expanded[i] is NULL for non-instantiated sections. */
     uint8_t **expanded;
+    int       expandFail;
+    uint32_t  expandFailPos;
+    uint32_t  expandFailOut;
+    uint32_t  expandFailByte;
+    uint32_t  expandFailSrcLen;
+    uint32_t  expandFailDstLen;
 
     /* Fragment runtime placement (filled by PefPlaceFragment). */
     uint32_t secBase[16];
@@ -165,6 +171,8 @@ extern int g_PelFailOp;
    offset 0x738 of the ROM MixedMode fragment (base sec 0x408EB880). */
 extern uint32_t g_PelRaw738, g_PelAfter738;
 extern int g_PelSet738;
+extern int g_PelDbgN;
+extern unsigned g_PelDbgAddr[16], g_PelDbgOp[16];
 
 /* Resolve the runtime address of an exported symbol within a placed fragment.
    Returns 0 if the export does not live in an instantiated section. */

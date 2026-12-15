@@ -438,20 +438,67 @@ NATIVE-TERMINAL hub `0x40BA7680`, with no forbidden markers.
 
 ## C9 — Continue past the second hub arrival
 
-**Status:** OPEN / Phase A only. After C8, the program-fragment return reaches
-`0x40BA7680` a second time with `g_NatTermPending==0`, and the existing
-re-entry guard aborts PPC execution. H-C209 must identify a valid continuation
-that leads toward desktop/Finder before any diagnostic or repair code is
-authorized. Phase A is recorded in `STATE_LEDGER.md`
-(`VI-C9-1..VI-C9-2`, H-C209).
-
+**Status:** OPEN; H-C209/H-C212/H-C213/H-C214/H-C215/H-C217/H-C218/H-C219/H-C221/H-C222/H-C223/H-C225/H-C226/H-C227/H-C231/H-C232/H-C234/H-C235/H-C236/H-C237/H-C241/H-C243/H-C244/H-C246/H-C247
+PASS,
+ H-C210/H-C211/H-C216/H-C220/H-C224/H-C228/H-C229/H-C230/H-C233/H-C238/H-C240/H-C242/H-C245/H-C248/H-C249 FALSIFIED.
+C6/C7/C8 regressions PASS after H-C234. The selective post-resource bypass
+advanced guest execution; PC-keyed survey added no new site information. The
+site survey found four sites; the two-site bypass made no progress and was
+reverted. Read-only mapping found absolute UPP slot `0x1450` with procInfo `0x20`.
+`nrct` is served, but neither the loop-site bypass nor zero UPP advances the
+guest. One `updateEvt` changes the first dispatcher call but does not escape the
+fixed point. One `activateEvt` reaches the dispatcher's activate path but also
+does not escape the fixed point. Offline PEF decoding shows that the UPP slot
+used by the event helper is import 258 `BAL_CGSInsetRegion`, not an event
+stale global. Installing a synthetic UPP there is reachable but does not
+advance the fixed point. The outer loop's continuation flag at `0x00797060`
+stays zero because the guest's real `GetNewDialog` export returns 0; changing
+the host table entry is not enough because import 76 resolves to that export.
+The slot `0x00796EF8` is zero at handoff but holds the guest export
+`0x007B7B30` when the `0x0055F0E4` thunk first executes. With thunk-time
+patching plus a scoped C6NULLFIX exemption, the host handler runs and stores
+`0x00B00040` at `0x00797060`, but the loop still emits only null events. The
+H-C277 probe was after the global low-code bypass and never fired; after moving
+it before the bypass, H-C278 still saw no `0x0055E570` entry. H-C332 showed the `bctr` time `r2` is the descriptor TOC (zero), so the caller
+TOC must be read from `r1+0x14`. H-C333 confirmed that saved TOC `0x945F8`
+and `disp=-2896` resolve slot `0x93AA8` with value `0x8182F5F4`. H-C334 mapped that descriptor to the 480-entry TVector table at `0x43ECB0`, index 4, fragment 74 import 4 `TextFace`. H-C335 seeded that descriptor with a valid stub pair and eliminated the `bctr -> 0` stop, but the guest stalled in low-code `0x0001EBEC..0x0001EC14`; the descriptor semantics remain unresolved. H-C336 located table slot `0x43ED10` in system fragment 73 section 0; H-C337 found no PEF section owning `0x8182F5F4`; H-C338 showed the raw RAM-Rom mirror copy is downstream of the stall. The single postcondition targeted now is
+H-C448/H-C449: the null-request return at `0x00010004` advances past native
+`0x10000`, but the formatter is entered at an internal label (`0x0010F56C`)
+without its own `stwu` frame; restoring the `0x0010F530` prologue when `r1`
+is still the caller frame (`0xA73E`) carries the guest to 259 s and into
+dialog/UPP code. The new frontier is `CallUniversalProc`: `IFLIB` binds both
+`CallOSTrapUniversalProc` and `CallUniversalProc` to descriptor `0xA00228`,
+and the legacy `C6NULLFIX` route `0xBA20` jumps to `ctr=0xA01014`, which is a
+`blr`, returning to `lr=0x04000000` and stopping. The contract to satisfy is
+that `CallUniversalProc`/UPP dispatch uses the host `NAT_MEM_H_CALLUNIVPROC`
+handler (or a real 68K trampoline), not a `blr` placeholder.
+H-C445 pins the prior frontier: native code `0x00010000` is entered from
+`0x00110FE4` (`lr=0x00110FE8`) with `r3=0`, `r4=1`, `r5=0x20`; it reads
+`[r3+8]` as a table index (0) and `[r3]` as key `0xFE000000`, then executes
+`mtctr 0`/`bdnz` and spins because list 0 count and pointer are zero
+(`toc=0x7983B0`; `[toc+0x1F30]=[toc+0x26E8]=[toc+0x2708]=0`). Target
+`0x10000` is native-handoff mirrored fork, not a PEF section; the
+`{0x10000,0x7983B0}` pair sits at `0x798408` in fragment-85 data
+(`sb=0x7981D0`, `toc=0x7981D4`).
+Phase A evidence is recorded in `STATE_LEDGER.md`
+(`VI-C9-1..VI-C9-152`, H-C209..H-C443).
 **Preconditions**
 - C8 official 240 s gate PASS and C6 regression PASS.
-- No reuse of the first NATIVE-TERMINAL redirect without static evidence.
+- No reuse of the first NATIVE-TERMINAL redirect to `0x0055EAB0`.
 
 **Postconditions / Pass-Fail Gate**
-- Not yet defined; H-C209 is read-only and must name the one marker and one
-  postcondition to target before code changes.
+```powershell
+& .\scripts\bringup-gate.ps1 -Contract C9 -Seconds 240 `
+  -Require @('C9EXPORTS','C9FIRSTREGS','C8HUB','C9HUBSTATE','C9HUBREGS') `
+  -Forbid @('[FAIL]','GUEST STOP','budget stop','C4FBSTUB[0]')
+```
+Pass requires the H-C217 markers (`QDSTEELCALLER`, `C9RETORIG`,
+`C9ORIGRESTORE`), H-C219 `C9RECTIN`, H-C221 `C9RESARG2`, H-C222 `C9RESDUMP`,
+H-C223 `C9RESIMP`, H-C227 `C9SYN2`, H-C231 `C9RESUPP` plus `C9DISPID`, and the
+new H-C232 `C9NULLCUP[2]` marker. Forbid `GUEST STOP`,
+`NATIVE-TERMINAL RE-ENTRY`, `C9RECTIN count=-512` and stale `C9RESSYN`. The
+existing `C9EXPORTS`, `C9FIRSTREGS`, `C9HUBSTATE` and `C9HUBREGS` markers remain
+required.
 
 **Explicit Non-Goals**
 - Calling this C8 failure; C8's postcondition (hub reached without fatal

@@ -150,6 +150,9 @@ enum {
 #define PPC_OS_RUNTIME_GUEST_BASE  0x68E00000
 #define PPC_OS_RUNTIME_MAX_SIZE    0x01000000  // 16 MB (fits the 7 MB System)
 
+extern UINT8 *g_PpcSystemForkCopy;
+extern UINTN  g_PpcSystemForkCopyLen;
+
 // System Folder layout on the boot volume (classic Mac OS)
 #define PPC_SYSTEM_FOLDER_PATH      L"\\System Folder"
 #define PPC_SYSTEM_FILE_PATH        L"\\System Folder\\System"

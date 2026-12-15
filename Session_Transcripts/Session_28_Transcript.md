@@ -227,3 +227,43 @@ python3 C:\Users\clayc\AppData\Local\Temp\opencode\metrics.py
 - Ultimately remove temporary diagnostics (`PPCSAMPLE`, `RELOPROBE`,
   `A6PROBE`, `TRAP2 entry`, extensive `SRR0BAD`, `PpcRecordMsrWrite`,
   `DSPDUMP`).
+
+### 13. C2A map/contract lock (read-only)
+
+- Bounded 25 s and 45 s C2A map runs did not reach `DSPDUMP[1]`; at 45 s the
+  guest was still in DR dispatch (`DWIN[24]`). No code changes and no longer
+  blind run were used for the lock.
+- Static PPC disassembly of `0x40B148E0..0x40B14A1C` resolved H-D1..H-D3:
+  - `r23=SPRG0=KDP`; at `0x40B148F8`, `r20 = (r8==0 ? r3 : [KDP-0x238]) << 2`.
+    The live `r20=0x24` therefore means `[KDP-0x238]=9`; dumped `r3=0` is
+    expected, not a timing discrepancy.
+  - `r22=[KDP-0x338]`; guards are `[r22+0x38]!=0` and
+    `r20 < ([r22+0x44]<<2)`; `dsp=[r22+0x3C]`, `stk=[r22+0x40]`.
+  - `ent=dsp[r20]`; `SRR0=[ent+0]`, `r2=[ent+4]`,
+    `r1=stk[[KDP-0x116]<<2]`, `r3=[KDP-0x116]`,
+    `SRR1=[KDP-0x10]|0x8000`. For the live index-9 snapshot that means
+    `SRR0=0x40B11A90`; `rfi` site is `0x40B14A04` when `r8!=0`.
+  - `0xB000+I*0x20` is the DR emulator gd/PC-relative data area, not the NK
+    ready queue; dispatcher state comes from the `r22` tables.
+- Call-site map: `0x40B148AC` selects index `9`; `0x40B1BAD8` index `4`;
+  `0x40B26CF4` index `6`; `0x40B27048` index `7`; `0x40B27064` index `0x11`;
+  `0x40B24BC8` index `5`. The debugger `g` resume path uses `6`/`7`/`0x11`,
+  distinct from the first external dispatch index `9`.
+- `STATE_LEDGER.md` H-D1..H-D3 marked RESOLVED with regression checks; H-S1
+  refined around debugger-resume context; `SUBSYSTEM_CONTRACTS.md` C2A locked
+  and C2B pinned to the index-9 snapshot.
+
+### 14. C2B scoped attempt — descriptor stack substitution (reverted)
+
+- Contract `C2B`, hypothesis `H-C1`: substitute the index-9 dispatcher stack
+  from `ent+0x20=0xA000` at `0x40B149C8`, preserving `SRR0=0x40B11A90`.
+- Built clean with stale `interpreter.obj`/`translation_impl.obj` removed. One
+  45 s gate was run with `DSPDUMP[1]`, `Nanokernel replace`, and
+  `Priming the system free list` required.
+- Gate failed only on missing markers (no `CPU MALFUNCT`, `GUEST STOP`,
+  `budget stop`, or `NULLBRANCH[0]: 1`). Log ended at `A6PROBE[19]` and
+  `DWIN[36]` in DR dispatch; `DSPDUMP[1]` was never reached.
+- Per the no-iteration rule the scoped change was reverted and rebuilt. H-C1 is
+  FALSIFIED in `STATE_LEDGER.md`; DE-20 records the dead end. Result:
+  `%TEMP%\opencode\bringup_gate_result.txt`, log
+  `%TEMP%\opencode\bringup_gate_C2B.log`.

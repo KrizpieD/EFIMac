@@ -64,6 +64,9 @@ typedef struct {
 // Global bootloader context
 static PPC_BOOTLOADER_CONTEXT g_BootContext = {0};
 
+UINT8 *g_PpcSystemForkCopy = NULL;
+UINTN  g_PpcSystemForkCopyLen = 0;
+
 // ---------------------------------------------------------------------------
 // File load helper: read a whole file from the boot volume into a page-aligned
 // buffer (UEFI pool allocations are limited to ~128 KB; Mac OS ROM images are
@@ -1610,6 +1613,24 @@ PpcInstallSystemRom (
             }
         }
 
+        // C9: classic 0x904xxxxx dispatch-table window. The New World ROM
+        // image already contains the real descriptors at offset VA & 0x3FFFFF;
+        // e.g. 0x90410014 maps to image offset 0x10014. Without this view the
+        // descriptor words read as zero and mixed-mode imports branch to 0.
+        {
+            EFI_STATUS A904 = PpcAddGuestMemoryRegion(
+                Buffer, 0x90400000u, (UINT32)Size, TRUE);
+            Print(L"C9BCTRALIAS[0] rom=0x90400000 size=0x%x (%r)\n",
+                  (UINTN)Size, A904);
+            if (A904 == EFI_SUCCESS) {
+                UINT32 D = (UINT32)PpcReadGuestByte(0x90410014u) << 24 |
+                           (UINT32)PpcReadGuestByte(0x90410015u) << 16 |
+                           (UINT32)PpcReadGuestByte(0x90410016u) << 8 |
+                           (UINT32)PpcReadGuestByte(0x90410017u);
+                Print(L"C9BCTRDESC[0] 0x90410014=0x%08x\n", D);
+            }
+        }
+
         // SEEDING: trampoline soft-landing page. NK continuation jumps
         // land at 0x7F40xx (page-stable, offset-varies) when the builder
         // stage never ran. Fill 0x7F4000-0x7FFFFF with RTS instructions:
@@ -2978,6 +2999,16 @@ PpcStageOsRuntime (
         Print(L"OS runtime: dump System data fork -> \\sysdump.bin (%r, %d bytes)\n",
               DumpStatus, (UINT64)FileSize);
     }
+    if (g_PpcSystemForkCopy != NULL) {
+        BS->FreePool(g_PpcSystemForkCopy);
+        g_PpcSystemForkCopy = NULL;
+        g_PpcSystemForkCopyLen = 0;
+    }
+    if (BS->AllocatePool(EfiBootServicesData, FileSize, (VOID **)&g_PpcSystemForkCopy) == EFI_SUCCESS) {
+        CopyMem(g_PpcSystemForkCopy, Host, FileSize);
+        g_PpcSystemForkCopyLen = FileSize;
+        Print(L"OS runtime: pristine System fork copy %d bytes\n", (UINT64)FileSize);
+    }
     BS->FreePool(Host);
     // Stage the System file's resource fork so the interpreter's Resource
     // Manager can serve GetResource/GetIndString out of real data. The buffer
@@ -2995,6 +3026,35 @@ PpcStageOsRuntime (
                 Print(L"Resource Manager: loaded System rsrc fork (%d bytes, ready=%u)\n",
                       (UINT64)GotR, PpcResForkReady() ? 1u : 0u);
                 PpcResForkValidate();
+                {
+                    PPC_HFS_ENTRY Cdev;
+                    if (!EFI_ERROR(PpcHfsGetEntryById(0x991u, &Cdev)) &&
+                        !Cdev.IsDirectory && Cdev.RsrcSize != 0 &&
+                        Cdev.RsrcSize <= 65536u) {
+                        VOID* CdevRf = NULL;
+                        Status = BS->AllocatePool(EfiBootServicesData,
+                                                  (UINTN)Cdev.RsrcSize, &CdevRf);
+                        if (!EFI_ERROR(Status)) {
+                            UINTN GotC = (UINTN)Cdev.RsrcSize;
+                            Status = PpcHfsReadResourceFork(&Cdev, CdevRf, &GotC);
+                            if (!EFI_ERROR(Status) &&
+                                GotC == (UINTN)Cdev.RsrcSize) {
+                                UINT8 Nrct[64];
+                                UINTN NrctSize = sizeof(Nrct);
+                                if (PpcResForkExtract((const UINT8*)CdevRf, GotC,
+                                                      0x6E726374u, -4064,
+                                                      Nrct, &NrctSize) &&
+                                    PpcResForkInject(0x6E726374u, -4064,
+                                                     Nrct, NrctSize)) {
+                                    Print(L"C9NRCTINJ cdev=%s id=0x991 rsrc=%d nrct=%d\n",
+                                          Cdev.Name, (UINT64)Cdev.RsrcSize,
+                                          (UINT64)NrctSize);
+                                }
+                            }
+                            BS->FreePool(CdevRf);
+                        }
+                    }
+                }
             } else {
                 Print(L"Resource Manager: failed to read rsrc fork: %r (%d/%d)\n",
                       Status, (UINT64)GotR, (UINT64)RfSize);
