@@ -7,6 +7,8 @@
 
 static const UINT8* g_Fork;
 static UINTN        g_Size;
+static const UINT8* g_FinderFork;
+static UINTN        g_FinderSize;
 static BOOLEAN      g_Ready;
 static UINT32       g_DataOff;
 static UINT32       g_MapOff;
@@ -91,6 +93,8 @@ PpcResForkUnload (
 {
     g_Fork        = NULL;
     g_Size        = 0;
+    g_FinderFork  = NULL;
+    g_FinderSize  = 0;
     g_Ready       = FALSE;
     g_DataOff     = 0;
     g_MapOff      = 0;
@@ -105,6 +109,155 @@ PpcResForkUnload (
     g_InjectType  = 0;
     g_InjectId    = 0;
     g_InjectReady = FALSE;
+}
+
+static BOOLEAN
+RfLookupIn (
+    IN  const UINT8*   Fork,
+    IN  UINTN          Size,
+    IN  UINT32         Type,
+    IN  INT16          Id,
+    OUT PPC_RESOURCE*  Out
+    )
+{
+    UINT32  DataOff;
+    UINT32  MapOff;
+    UINT32  MapLen;
+    UINT32  DataRel;
+    UINT32  ResLen;
+    UINT16  TypeListOff;
+    UINT16  NameListOff;
+    UINT16  Num;
+    UINT16  RefOff;
+    UINT16  NameOff;
+    UINTN   Base;
+    UINTN   MapEnd;
+    UINTN   TypeCount;
+    UINTN   Ti;
+    UINTN   I;
+    UINTN   Ref;
+    UINTN   DataStart;
+    UINTN   Nl;
+    BOOLEAN CountMode;
+    UINT8   L;
+    UINT8   Cap;
+    UINT8   K;
+
+    if (Fork == NULL || Size < 16u || Out == NULL) {
+        return FALSE;
+    }
+    DataOff     = Rf32 (Fork + 0);
+    MapOff      = Rf32 (Fork + 4);
+    MapLen      = Rf32 (Fork + 12);
+    TypeListOff = Rf16 (Fork + MapOff + 24u);
+    NameListOff = Rf16 (Fork + MapOff + 26u);
+    Base        = (UINTN)MapOff + (UINTN)TypeListOff;
+    MapEnd      = (UINTN)MapOff + (UINTN)MapLen;
+    if (MapOff < 16u || !RfRange (Fork, Size, MapOff, 28u) ||
+        MapEnd > Size || DataOff > Size || !RfRange (Fork, Size, Base, 2u)) {
+        return FALSE;
+    }
+    CountMode = !((Fork[Base + 0u] >= 0x20u && Fork[Base + 0u] < 0x7Fu) &&
+                  (Fork[Base + 1u] >= 0x20u && Fork[Base + 1u] < 0x7Fu) &&
+                  (Fork[Base + 2u] >= 0x20u && Fork[Base + 2u] < 0x7Fu) &&
+                  (Fork[Base + 3u] >= 0x20u && Fork[Base + 3u] < 0x7Fu));
+    if (CountMode) {
+        TypeCount = (UINTN)Rf16 (Fork + Base) + 1u;
+        if (TypeCount == 0u || Base + 2u + TypeCount * 8u > MapEnd) {
+            return FALSE;
+        }
+    } else {
+        TypeCount = 0u;
+        while (TypeCount < 4096u) {
+            const UINT8* E = Fork + Base + TypeCount * 8u;
+            if (!RfRange (Fork, Size, (UINTN)(E - Fork), 8u) ||
+                Rf32 (E) == 0u) {
+                break;
+            }
+            TypeCount++;
+        }
+    }
+    for (Ti = 0; Ti < TypeCount; Ti++) {
+        const UINT8* E = Fork + Base + (CountMode ? 2u : 0u) + Ti * 8u;
+        if (!RfRange (Fork, Size, (UINTN)(E - Fork), 8u) ||
+            Rf32 (E) != Type) {
+            continue;
+        }
+        Num    = (UINT16)(Rf16 (E + 4u) + 1u);
+        RefOff = Rf16 (E + 6u);
+        for (I = 0; I < Num; I++) {
+            Ref = Base + (UINTN)RefOff + I * 12u;
+            if (!RfRange (Fork, Size, Ref, 12u) ||
+                (INT16)Rf16 (Fork + Ref) != Id) {
+                continue;
+            }
+            NameOff     = Rf16 (Fork + Ref + 2u);
+            DataRel     = ((UINT32)Fork[Ref + 5u] << 16) |
+                          ((UINT32)Fork[Ref + 6u] << 8) |
+                          (UINT32)Fork[Ref + 7u];
+            DataStart   = (UINTN)DataOff + (UINTN)DataRel;
+            if (!RfRange (Fork, Size, DataStart, 4u)) {
+                return FALSE;
+            }
+            ResLen = Rf32 (Fork + DataStart);
+            if (!RfRange (Fork, Size, DataStart + 4u, ResLen)) {
+                return FALSE;
+            }
+            Out->Id         = Id;
+            Out->Attributes = Fork[Ref + 4u];
+            Out->Size       = ResLen;
+            Out->Data       = Fork + DataStart + 4u;
+            Out->NameLen    = 0;
+            Out->Name[0]    = 0;
+            if (NameOff != 0xFFFFu) {
+                Nl = (UINTN)MapOff + (UINTN)NameListOff + (UINTN)NameOff;
+                if (RfRange (Fork, Size, Nl, 1u)) {
+                    L = Fork[Nl];
+                    if (RfRange (Fork, Size, Nl + 1u, L)) {
+                        Cap = (L > PPC_RES_NAME_MAX) ? (UINT8)PPC_RES_NAME_MAX : L;
+                        for (K = 0; K < Cap; K++) {
+                            Out->Name[K] = (CHAR8)Fork[Nl + 1u + K];
+                        }
+                        Out->Name[Cap] = 0;
+                        Out->NameLen   = Cap;
+                    }
+                }
+            }
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+BOOLEAN
+PpcResForkLoadFinder (
+    IN const UINT8* Data,
+    IN UINTN        Size
+    )
+{
+    UINT32  DataOff;
+    UINT32  MapOff;
+    UINT32  MapLen;
+    UINT16  TypeListOff;
+
+    g_FinderFork = NULL;
+    g_FinderSize = 0;
+    if (Data == NULL || Size < 16u) {
+        return FALSE;
+    }
+    DataOff     = Rf32 (Data + 0);
+    MapOff      = Rf32 (Data + 4);
+    MapLen      = Rf32 (Data + 12);
+    TypeListOff = Rf16 (Data + MapOff + 24u);
+    if (MapOff < 16u || !RfRange (Data, Size, MapOff, 28u) ||
+        (UINTN)MapOff + (UINTN)MapLen > Size ||
+        DataOff > Size ||
+        !RfRange (Data, Size, (UINTN)MapOff + (UINTN)TypeListOff, 2u)) {
+        return FALSE;
+    }
+    g_FinderFork = Data;
+    g_FinderSize = Size;
+    return TRUE;
 }
 
 BOOLEAN
@@ -448,6 +601,43 @@ PpcResForkGetIndex (
 }
 
 BOOLEAN
+PpcResForkGetLogged (
+    IN  UINT32       Type,
+    IN  INT16        Id,
+    OUT PPC_RESOURCE* Out,
+    OUT BOOLEAN*     HitSys,
+    OUT BOOLEAN*     HitFinder
+    )
+{
+    if (HitSys != NULL) {
+        *HitSys = FALSE;
+    }
+    if (HitFinder != NULL) {
+        *HitFinder = FALSE;
+    }
+    if (PpcResForkGet (Type, Id, Out)) {
+        if (g_Ready) {
+            UINT32 C = PpcResForkCountType (Type);
+            UINT16 K;
+            for (K = 0; K < C; K++) {
+                PPC_RESOURCE T;
+                if (PpcResForkGetIndex (Type, K, &T) && T.Id == Id) {
+                    if (HitSys != NULL) {
+                        *HitSys = TRUE;
+                    }
+                    return TRUE;
+                }
+            }
+        }
+        if (HitFinder != NULL) {
+            *HitFinder = TRUE;
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
+BOOLEAN
 PpcResForkGet (
     IN  UINT32       Type,
     IN  INT16        Id,
@@ -471,6 +661,10 @@ PpcResForkGet (
                 return TRUE;
             }
         }
+    }
+    if (g_FinderFork != NULL &&
+        RfLookupIn (g_FinderFork, g_FinderSize, Type, Id, Out)) {
+        return TRUE;
     }
     return FALSE;
 }

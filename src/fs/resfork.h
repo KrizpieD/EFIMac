@@ -54,6 +54,12 @@ PpcResForkLoad (
     IN UINTN        Size
     );
 
+BOOLEAN
+PpcResForkLoadFinder (
+    IN const UINT8* Data,
+    IN UINTN        Size
+    );
+
 /** Forget the loaded fork. */
 VOID
 PpcResForkUnload (
@@ -124,6 +130,15 @@ PpcResForkGet (
     IN  UINT32      Type,
     IN  INT16       Id,
     OUT PPC_RESOURCE* Out
+    );
+
+BOOLEAN
+PpcResForkGetLogged (
+    IN  UINT32       Type,
+    IN  INT16        Id,
+    OUT PPC_RESOURCE* Out,
+    OUT BOOLEAN*     HitSys,
+    OUT BOOLEAN*     HitFinder
     );
 
 /**

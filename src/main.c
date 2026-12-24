@@ -633,6 +633,21 @@ efi_main (
     Print(L"System initialization: %s\n",
           EFI_ERROR(BootStatus) ? L"FAIL" : L"PASS");
 
+    {
+      PPC_SYSTEM_FOLDER_INFO SysInfo;
+      EFI_STATUS SysStatus;
+      ZeroMem(&SysInfo, sizeof(SysInfo));
+      SysStatus = PpcLocateSystemFolder(&SysInfo);
+      if (!EFI_ERROR(SysStatus) && SysInfo.Found) {
+        SysStatus = PpcLoadSystemFiles();
+      }
+      if (!EFI_ERROR(PpcGetSystemFolderInfo(&SysInfo))) {
+        Print(L"Pre-guest System/Finder staging: %s (files=%d)\n",
+              EFI_ERROR(SysStatus) ? L"FAIL" : L"OK",
+              (UINT32)SysInfo.LoadedFileCount);
+      }
+    }
+
     // 4b. Continuous execution of a real installed ROM. New World Macs skip
     //     Open Firmware and enter the nanokernel boot routine directly
     //     (ROM base + 0x310000, the SheepShaver entry); Old World ROMs and the

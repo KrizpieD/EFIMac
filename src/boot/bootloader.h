@@ -551,6 +551,14 @@ PpcGetSystemFile (
     OUT PPC_SYSTEM_FILE* File
     );
 
+EFI_STATUS
+EFIAPI
+PpcGetSystemFileHostBuffer (
+    IN  UINTN  Index,
+    OUT VOID** HostBuffer,
+    OUT UINTN* Size
+    );
+
 /**
   Get a single registered driver entry.
   @param[in]  Index  Driver index

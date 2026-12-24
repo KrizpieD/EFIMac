@@ -3064,6 +3064,44 @@ PpcStageOsRuntime (
             Print(L"Resource Manager: rsrc fork alloc failed: %r\n", Status);
         }
     }
+    {
+        PPC_HFS_ENTRY Finder;
+        Status = PpcHfsOpenPath(PPC_HFS_FINDER_FILE_PATH, &Finder);
+        if (!EFI_ERROR(Status) && !Finder.IsDirectory && Finder.RsrcSize != 0) {
+            UINTN RfSize = (UINTN)Finder.RsrcSize;
+            VOID* RfBuf = NULL;
+            Status = BS->AllocatePool(EfiBootServicesData, RfSize, &RfBuf);
+            if (!EFI_ERROR(Status)) {
+                UINTN GotR = RfSize;
+                Status = PpcHfsReadResourceFork(&Finder, RfBuf, &GotR);
+                if (!EFI_ERROR(Status) && GotR >= 16u) {
+                    const UINT8* P = (const UINT8*)RfBuf;
+                    UINT32 DataOff = ((UINT32)P[0] << 24) | ((UINT32)P[1] << 16) |
+                                     ((UINT32)P[2] << 8) | (UINT32)P[3];
+                    UINT32 MapOff  = ((UINT32)P[4] << 24) | ((UINT32)P[5] << 16) |
+                                     ((UINT32)P[6] << 8) | (UINT32)P[7];
+                    UINT32 MapLen  = ((UINT32)P[12] << 24) | ((UINT32)P[13] << 16) |
+                                     ((UINT32)P[14] << 8) | (UINT32)P[15];
+                    BOOLEAN Loaded = PpcResForkLoadFinder(P, GotR);
+                    Print(L"C14FINDERRF size=%d dataOff=0x%x mapOff=0x%x mapLen=0x%x loaded=%u\n",
+                          (UINT64)GotR, (UINT64)DataOff, (UINT64)MapOff,
+                          (UINT64)MapLen, Loaded ? 1u : 0u);
+                    if (!Loaded) {
+                        BS->FreePool(RfBuf);
+                    }
+                } else {
+                    Print(L"C14FINDERRF read failed: %r (%d/%d)\n",
+                          Status, (UINT64)GotR, (UINT64)RfSize);
+                    BS->FreePool(RfBuf);
+                }
+            } else {
+                Print(L"C14FINDERRF alloc failed: %r\n", Status);
+            }
+        } else {
+            Print(L"C14FINDERRF open failed: %r rsrc=%d\n",
+                  Status, (UINT64)Finder.RsrcSize);
+        }
+    }
     // the interpreter's DR-handoff can relocate the 68K boot stub to low RAM.
     BootWriteWord32(PPC_LOW_MEM_GUEST_BASE + PPC_LOW_MEM_BOOTINFO_OFFSET +
                         PPC_LOW_MEM_BOOTINFO_OSRUNTIME_OFFSET,
@@ -3753,6 +3791,30 @@ PpcGetSystemFile (
         return EFI_NOT_FOUND;
     }
     *File = g_BootContext.SystemFiles[Index];
+    return EFI_SUCCESS;
+}
+
+EFI_STATUS
+PpcGetSystemFileHostBuffer (
+    IN  UINTN  Index,
+    OUT VOID** HostBuffer,
+    OUT UINTN* Size
+    )
+{
+    if (HostBuffer == NULL || Size == NULL) {
+        return EFI_INVALID_PARAMETER;
+    }
+    *HostBuffer = NULL;
+    *Size = 0;
+    if (Index >= g_BootContext.SystemFileCount) {
+        return EFI_NOT_FOUND;
+    }
+    if (!g_BootContext.SystemFiles[Index].Loaded ||
+        g_BootContext.SystemFileHosts[Index] == NULL) {
+        return EFI_NOT_FOUND;
+    }
+    *HostBuffer = g_BootContext.SystemFileHosts[Index];
+    *Size = (UINTN)g_BootContext.SystemFiles[Index].FileSize;
     return EFI_SUCCESS;
 }
 

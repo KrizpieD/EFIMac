@@ -436,71 +436,145 @@ NATIVE-TERMINAL hub `0x40BA7680`, with no forbidden markers.
 - Full Finder/desktop UI.
 - Restoring an unverified LR value or widening C6 repair caps.
 
-## C9 — Continue past the second hub arrival
+## C9 - Continue past the second hub arrival
 
-**Status:** OPEN; H-C209/H-C212/H-C213/H-C214/H-C215/H-C217/H-C218/H-C219/H-C221/H-C222/H-C223/H-C225/H-C226/H-C227/H-C231/H-C232/H-C234/H-C235/H-C236/H-C237/H-C241/H-C243/H-C244/H-C246/H-C247
-PASS,
- H-C210/H-C211/H-C216/H-C220/H-C224/H-C228/H-C229/H-C230/H-C233/H-C238/H-C240/H-C242/H-C245/H-C248/H-C249 FALSIFIED.
-C6/C7/C8 regressions PASS after H-C234. The selective post-resource bypass
-advanced guest execution; PC-keyed survey added no new site information. The
-site survey found four sites; the two-site bypass made no progress and was
-reverted. Read-only mapping found absolute UPP slot `0x1450` with procInfo `0x20`.
-`nrct` is served, but neither the loop-site bypass nor zero UPP advances the
-guest. One `updateEvt` changes the first dispatcher call but does not escape the
-fixed point. One `activateEvt` reaches the dispatcher's activate path but also
-does not escape the fixed point. Offline PEF decoding shows that the UPP slot
-used by the event helper is import 258 `BAL_CGSInsetRegion`, not an event
-stale global. Installing a synthetic UPP there is reachable but does not
-advance the fixed point. The outer loop's continuation flag at `0x00797060`
-stays zero because the guest's real `GetNewDialog` export returns 0; changing
-the host table entry is not enough because import 76 resolves to that export.
-The slot `0x00796EF8` is zero at handoff but holds the guest export
-`0x007B7B30` when the `0x0055F0E4` thunk first executes. With thunk-time
-patching plus a scoped C6NULLFIX exemption, the host handler runs and stores
-`0x00B00040` at `0x00797060`, but the loop still emits only null events. The
-H-C277 probe was after the global low-code bypass and never fired; after moving
-it before the bypass, H-C278 still saw no `0x0055E570` entry. H-C332 showed the `bctr` time `r2` is the descriptor TOC (zero), so the caller
-TOC must be read from `r1+0x14`. H-C333 confirmed that saved TOC `0x945F8`
-and `disp=-2896` resolve slot `0x93AA8` with value `0x8182F5F4`. H-C334 mapped that descriptor to the 480-entry TVector table at `0x43ECB0`, index 4, fragment 74 import 4 `TextFace`. H-C335 seeded that descriptor with a valid stub pair and eliminated the `bctr -> 0` stop, but the guest stalled in low-code `0x0001EBEC..0x0001EC14`; the descriptor semantics remain unresolved. H-C336 located table slot `0x43ED10` in system fragment 73 section 0; H-C337 found no PEF section owning `0x8182F5F4`; H-C338 showed the raw RAM-Rom mirror copy is downstream of the stall. The single postcondition targeted now is
-H-C448/H-C449: the null-request return at `0x00010004` advances past native
-`0x10000`, but the formatter is entered at an internal label (`0x0010F56C`)
-without its own `stwu` frame; restoring the `0x0010F530` prologue when `r1`
-is still the caller frame (`0xA73E`) carries the guest to 259 s and into
-dialog/UPP code. The new frontier is `CallUniversalProc`: `IFLIB` binds both
-`CallOSTrapUniversalProc` and `CallUniversalProc` to descriptor `0xA00228`,
-and the legacy `C6NULLFIX` route `0xBA20` jumps to `ctr=0xA01014`, which is a
-`blr`, returning to `lr=0x04000000` and stopping. The contract to satisfy is
-that `CallUniversalProc`/UPP dispatch uses the host `NAT_MEM_H_CALLUNIVPROC`
-handler (or a real 68K trampoline), not a `blr` placeholder.
-H-C445 pins the prior frontier: native code `0x00010000` is entered from
-`0x00110FE4` (`lr=0x00110FE8`) with `r3=0`, `r4=1`, `r5=0x20`; it reads
-`[r3+8]` as a table index (0) and `[r3]` as key `0xFE000000`, then executes
-`mtctr 0`/`bdnz` and spins because list 0 count and pointer are zero
-(`toc=0x7983B0`; `[toc+0x1F30]=[toc+0x26E8]=[toc+0x2708]=0`). Target
-`0x10000` is native-handoff mirrored fork, not a PEF section; the
-`{0x10000,0x7983B0}` pair sits at `0x798408` in fragment-85 data
-(`sb=0x7981D0`, `toc=0x7981D4`).
-Phase A evidence is recorded in `STATE_LEDGER.md`
-(`VI-C9-1..VI-C9-152`, H-C209..H-C443).
-**Preconditions**
-- C8 official 240 s gate PASS and C6 regression PASS.
-- No reuse of the first NATIVE-TERMINAL redirect to `0x0055EAB0`.
+**Status:** CLOSED/baseline (H-C454). H-C452 restored clobbered `r30` at `0x55EC90`; H-C453 moved C9LRFIX/C9EPIFIX return to `0x00100010` (not a real post-main continuation, but no longer self-reenters `0x55EAB0`); H-C454 disabled the C9DLGFIX mutation that wrote bogus `Dlg=0x73636176` ("scav") into `[r2+0x38]`. 300s gate PASS: main stays alive in the real `0x55ECA0..0x55ECD4` WaitNextEvent loop with no `C9DLG2/P2AT100000/GUEST STOP/NATIVE-TERMINAL RE-ENTRY`. Post-loop activity is only null-event ticks (`WaitNextEvent` + `CallUniversalProc`) with no desktop/Finder markers.
+
+**Evidence (selected):** C6/C7/C8 regressions PASS after H-C234. H-C332-H-C338 resolved the H-C334 TextFace/TVec descriptor frontier (stall moved past `bctr -> 0` but descriptor semantics unresolved). H-C445/H-C448/H-C449 carried native-handoff past `0x10000` into dialog/UPP code. H-C450/H-C451/H-C452/H-C453/H-C454 closed the `0x55EAB0` premature-exit/loop frontier. Phase A evidence in `STATE_LEDGER.md` (`VI-C9-1..VI-C9-152`, H-C209..H-C454).
+
+**Postconditions / Pass-Fail Gate (baseline)**
+```powershell
+& .\scripts\bringup-gate.ps1 -Contract C9 -Seconds 300 `
+  -Require @('C9LRFIX[0]','C9EC90FIX[0]','C9GETEV[0]','C9WNH[0]') `
+  -Forbid @('[FAIL]','GUEST STOP','budget stop','NATIVE-TERMINAL RE-ENTRY','C9DLGFIX')
+```
+Pass means `0x55EAB0` remains in the WNE loop (alive baseline), not desktop success.
+
+**Explicit Non-Goals**
+- Claiming desktop/Finder reached.
+- Treating `0x00100010` as the real post-main continuation (it is a diag stub loop).
+
+## C10 - Identify WNE-loop CallUniversalProc dispatches / first real UI draw
+
+**Status:** CLOSED/baseline (H-C460). H-C455 identified the repeated ~19/tick CUP as the same `WaitNextEvent` UPP stub. H-C456 injected one synthetic `updateEvt` (what=6, msg=`0x00B00068`) after GetNewDialog; it dispatched into `0x55D838` and returned. H-C457-H-C460 made the minimal QD path host-reachable (GetPort/SetPort/FrameRect/FillRgn/GetPattern/NewRgn/DisposeRgn/RectRgn/SetRectRgn/UnionRgn/DiffRgn; resource/memory managers left on guest path to avoid H-C457 boot regression) and fixed `UnionRgn` dst=R5 + `RectRgn` rect-ptr semantics. 300s C10 gate PASS: `C10UPDINJ/E/X/QDPIX` fire once, `0x55D838` draws `FrameRect`+`FillRgn` (t=-1,l=87,b=150,r=416, 49679px bbox) and returns to WNE null loop (16 C9GETEV/16 C9EVLOOP/8 C9WNH, no new draws/errors). GUI confirmed (`run-qemu-gui.ps1`): 329x151 rect visible on real display over GOP test pattern; pixel format was `0xFF000000` (red, wrong for `0xRRGGBB00`) and is fixed to `0x00000000` (black). `C10UPDINJ` remains temporary C10 baseline.
+
+**Evidence (selected):** `STATE_LEDGER.md` H-C455..H-C460; `bringup_gate_C10.log` (full 300s PASS); visual GUI confirmation by user.
 
 **Postconditions / Pass-Fail Gate**
 ```powershell
-& .\scripts\bringup-gate.ps1 -Contract C9 -Seconds 240 `
-  -Require @('C9EXPORTS','C9FIRSTREGS','C8HUB','C9HUBSTATE','C9HUBREGS') `
-  -Forbid @('[FAIL]','GUEST STOP','budget stop','C4FBSTUB[0]')
+& .\scripts\bringup-gate.ps1 -Contract C10 -Seconds 300 `
+  -Require @('C10UPDINJ[0]','C10D838E[0]','C10QDPIX[0]','C10D838X[0]') `
+  -Forbid @('[FAIL]','GUEST STOP','budget stop','NATIVE-TERMINAL RE-ENTRY')
 ```
-Pass requires the H-C217 markers (`QDSTEELCALLER`, `C9RETORIG`,
-`C9ORIGRESTORE`), H-C219 `C9RECTIN`, H-C221 `C9RESARG2`, H-C222 `C9RESDUMP`,
-H-C223 `C9RESIMP`, H-C227 `C9SYN2`, H-C231 `C9RESUPP` plus `C9DISPID`, and the
-new H-C232 `C9NULLCUP[2]` marker. Forbid `GUEST STOP`,
-`NATIVE-TERMINAL RE-ENTRY`, `C9RECTIN count=-512` and stale `C9RESSYN`. The
-existing `C9EXPORTS`, `C9FIRSTREGS`, `C9HUBSTATE` and `C9HUBREGS` markers remain
-required.
+Pass means injected updateEvt reaches 0x55D838 draw path and returns to WNE; not desktop/Finder success.
 
 **Explicit Non-Goals**
-- Calling this C8 failure; C8's postcondition (hub reached without fatal
-  markers) is already met.
-- Restarting the program fragment at `0x0055EAB0` blindly.
+- No natural updateEvt source proven (injection is temporary baseline).
+- No real FillRgn pattern/region subtraction; no BeginUpdate/EndUpdate/UpdateDialog semantics.
+
+## C11 - Real event path for splash/dialog dispatch
+
+**Status:** CLOSED (H-C464).
+
+**Observed (H-C462/H-C463/H-C464):** Host FIFO in `WaitNextEvent` seeds `updateEvt`+`mouseDown` (v=10,h=100) for GetNewDialog `0xB00068`. H-C462: mouseDown reached `FindWindow` (`inContent(3)`, win `0xB00068`, lr `0x55E8C4`) but no dismiss. H-C463: forcing `inGoAway(6)` + `TrackGoAway` ret=1 stored exit flag (`[r2-24]=[r2+56]=0x798044 := 1`) and reached `0x55E570` (`lr=0x55ECE8`). H-C464: `0x55EFDC`=`InterfaceLib!ExitToShell` (TOC `r2-0x11C`, idx 82, NOERR stub) and `0x55EFC4`=`InterfaceLib!ReleaseResource` (TOC `r2-0x198`, idx 51) confirmed from PEF loader layout (`0x55CB40`/sysdump). Bounded gate stopped on `P2AT100000` after `C11EXIT570[0]`: `0x55E570` returned to `0x55EAB0` tail, then to `0x00100010` stub (`prev=0x0055ECF8`, `LR=0x00100010`) and into known `00100010`/`0x1008C4` native-terminal dead end (no Finder/System handoff).
+
+**Hypothesis (H-C462):** replacing the one-shot injection with a tiny host FIFO drained by `WaitNextEvent` (seeded with updateEvt + mouseDown inside dialog rect) and binding the missing hit-test imports will move 0x55E6D8 past update-only flow into mouseDown dispatch, revealing the next missing object/import or transition.
+
+**Postconditions / Pass-Fail Gate (H-C464 evidence)**
+```powershell
+& .\scripts\bringup-gate.ps1 -Contract C11 -Seconds 300 `
+  -StopPattern @('P2AT100000') `
+  -Require @('C11EXIT570[0]') `
+  -Forbid @('[FAIL]','GUEST STOP','budget stop','NATIVE-TERMINAL RE-ENTRY')
+```
+Pass means seeded go-away path reached real exit handler; it does NOT mean desktop/Finder handoff (post-exit lands in `0x00100010` dead end).
+
+**Explicit Non-Goals**
+- No natural updateEvt/mouseDown source proven (FIFO seed + forced inGoAway are temporary probes).
+- No ExitToShell process-manager handoff (ExitToShell was NOERR; C12 observes boundary).
+
+## C12 - ExitToShell boundary / Finder handoff probe
+
+**Status:** CLOSED/baseline (H-C468; C12 baseline closed at H-C466, H-C467 diagnostic complete).
+
+**Observed:** C11 closes by reaching `InterfaceLib!ExitToShell` (`0x55EFDC`, idx 82) / `ReleaseResource` then returning to `0x00100010` dead end (no Finder/System handoff). H-C465 added a host-preferred `ExitToShell` handler; the 190 s bounded C12 gate confirmed `C12EXITSHELL[2] dlg=0x00B00068 lr=0x0055E608` after `C11EXIT570[0]`, but `files=0` because `PpcLoadSystemFiles()` is only called after `PpcRunGuest()` in `src/main.c`. Static check: `PPC_SYSTEM_AREA_GUEST_BASE=0x20000000` + 16 MB does not overlap boot RAM `0..0x00FFFFFF`, ROM `0x40800000..0x40BFFFFF`/`0xFFF00000..0xFFFFFFFF`, NK/OS runtime `0x68000000..0x6FFFFFFF`, or host stubs `0x00A00200/0x00A01000`.
+
+**Hypothesis (H-C466):** invoking `PpcLocateSystemFolder()` + `PpcLoadSystemFiles()` before `PpcRunGuest()` will populate `g_BootContext.SystemFiles[]` before the C12 boundary, so the post-dialog `C12EXITSHELL` sees `files>0`, a nonzero staged Finder address/size, and `joy=1` iff the data fork starts with `Joy!peff`. No launch/PEF handoff is attempted.
+
+**Postconditions / Pass-Fail Gate**
+```powershell
+& .\scripts\bringup-gate.ps1 -Contract C12 -Seconds 300 `
+  -StopPattern @('P2AT100000') `
+  -Require @('C11EXIT570[0]','C12EXITSHELL[0]') `
+  -Forbid @('[FAIL]','GUEST STOP','budget stop')
+```
+Pass means ExitToShell boundary was observed after pre-guest Finder staging; inspect the `C12EXITSHELL` line after `C11EXIT570[0]` for `files`, Finder addr/size, and `Joy!peff`. Not Finder launch.
+
+**H-C467 diagnostic:** one-shot PEF inspection of the staged Finder succeeds with 3 fragments, zero expand/reloc errors, 35 unresolved imports, and no execution transfer. Two placement bugs are confirmed: `NatCfmPlace` puts frag0 code at `0x0000B070` (low memory/QD globals) instead of the dedicated `0x24000000` region, and main TVector words are read after `PefRelocateSection` then offset by `secBase` again (`toc=0x49008000` / `0x490AAE60`). Relocation itself adds `secBase[0]`/`secBase[1]` to TVector words in place, so raw pre-relocation words must be used with the existing `secBase + (raw - defaultAddress)` formula.
+
+**Hypothesis (H-C468):** replacing `NatCfmPlace` with Finder-local placement at `codeBase=0x24000000`/`dataBase=0x24800000` and capturing main TVector words before relocation will put frag0 `entry`/`toc` inside `0x24000000..0x24FFFFFF`, show a real PPC prologue at entry, and expose the remaining unresolved imports `[16..34]`. No Finder jump is attempted.
+
+**Postconditions / Pass-Fail Gate (H-C468)**
+```powershell
+& .\scripts\bringup-gate.ps1 -Contract C12 -Seconds 300 `
+  -StopPattern @('P2AT100000') `
+  -Require @('C11EXIT570[0]','C12EXITSHELL[0]','C12FINDERLOAD') `
+  -Forbid @('[FAIL]','GUEST STOP','budget stop')
+```
+Pass means Finder PEF is placed and inspected with valid entry/TOC, full unresolved-import log, and no forbidden markers. It does NOT mean Finder launch or desktop success.
+
+**H-C468 result:** C12 300 s gate PASS at t+86s on `P2AT100000`. Finder code is placed at `0x24000000`; frag0 `entry=0x24170238 toc=0x24808000` with words `7C0802A6 90010008 9421FFC0 4BFFFFE1`; frag2 `entry=0x24186A34 toc=0x24855730`. All 35 unresolved imports (`[0..34]`) were logged with `host=0`; no expand/reloc errors, `GUEST STOP`, `[FAIL]`, or `budget stop`. No Finder execution was attempted.
+
+**Explicit Non-Goals**
+- No Finder launch/PEF execution yet.
+- No Process Manager implementation.
+
+## C13 - First controlled Finder execution transfer
+
+**Status:** CLOSED (H-C472/H-C473). H-C472 fixed the dangling stub-name pointer stored by `NatMemBindImport` (static `NatMemStubNameBuf[NAT_MEM_MAXSTUB][64]`), removing the MMNewHeap hang. H-C473 confirmed clean init+main execution returning to `C13RETURN_SENTINEL` (`0x24FFFF00`) with `r3=0x248605E0` (`FF 40` = -192 `resNotFound`), handled as clean halt without `GUEST STOP`. Final 240 s C13 gate PASS with `C13INITRET[0]`, `C13FINDERJMP[0]`, `C13RETURN[0]`.
+
+**Observed:** C12 closed with Finder data-fork PEF placed in the dedicated `0x24000000..0x24FFFFFF` region. Frag0 `entry=0x24170238`, `toc=0x24808000`, first words `7C0802A6 90010008 9421FFC0 4BFFFFE1`; frag2 `entry=0x24186A34`, `toc=0x24855730`. All 35 unresolved imports were logged; none was bound to a host stub, and no execution was transferred. `NatMemDispatchStub()` always resumes at `g_PpcContext.Lr`, so a handoff needs a separate PC redirect to preserve a sentinel LR for early returns.
+
+**Hypothesis (H-C469):** on the first post-dialog `ExitToShell` after `NatCfmInspectFinder()` succeeds, seed `PC=0x24170238`, `r2=0x24808000`, `r1=0x24FFE000` (16-byte aligned, above the loaded code/data), and `LR=0x24FFFF00` as a recognizable in-region sentinel; redirect the stub return away from `0x00100010` so an early return is immediately visible. Bounded logs on handoff, sentinel returns, Finder-region steps, `UNBOUNDCALL`, `0xBA20`, `C12EXITSHELL`, `C10QDPIX`, and `GUEST STOP` will show exactly how far Finder gets without mutating unresolved import bindings.
+
+**Postconditions / Pass-Fail Gate**
+```powershell
+& .\scripts\bringup-gate.ps1 -Contract C13 -Seconds 240 `
+  -Require @('C12FINDERLOAD','C13FINDERJMP[0]')
+```
+Pass means the one-shot handoff marker appeared and the default gate found no forbidden marker. `GUEST STOP`/`budget stop` are expected possible terminal evidence and are reported, not suppressed. Do not pass `-StopPattern P2AT100000`; that return path is being replaced.
+
+**H-C469 result:** required `C12FINDERLOAD` and `C13FINDERJMP[0]` appeared at t+84/t+85 s; forbidden `GUEST STOP` fired at t+85 s. Finder executed 24 unique PCs from `0x24170238` through the prologue, a helper at `0x2412563C`, and `0x24170360`; it then hit three `0x0000BA28` catch-all fallthroughs and stopped at `PC=0x4E754E74` with `LR=0x2416F4B4`, `r2=0`, `r12=0xBA20`, `ctr=0x4E754E75`, `r1=0x24FFDBE0`. No sentinel return, `UNBOUNDCALL`, or `C13QDPIX` occurred after handoff; the stop follows an unresolved-import route collapsed to `0xBA20`, whose exact symbol is not distinguishable while all unresolved imports share that sentinel.
+
+**Explicit Non-Goals**
+- No Finder/desktop success claim; no Process Manager implementation.
+- No binding or patching of the 35 unresolved imports during this step.
+- No launch of frag1/frag2 or additional PEF fragments.
+
+## C13 note (H-C471)
+- Finder init ( x241257E0) reached throw  x24005C00 after MMGetFreeSpace/MMAllocateClearIn sequence ( x24005BA0) with error -108 (memFullErr). Root cause: real System MMNewHeap(2,0x10000,0x10000) returned 0 (heap handle null). TOC slots confirmed from Finder PEF:  x24800AF4 MMGetFreeSpace,  x24800AF8 MMNewHeap,  x24800B00 MMAllocateClearIn.
+- Scoped intervention: host-backed 6MB Finder MM pool at  x24860000..0x24E60000 (mapped Finder region, above data bump  x24855EDA, below stack  x24FFE000), minimal MM handlers + Finder-only host-prefer. No broad MM host-prefer outside Finder bind.
+
+## C14 - Finder main past resNotFound (Finder resource fork)
+
+**Status:** OPEN / H-C481,H-C482 PASS (partial), H-C483 PASS (partial: C14SYSENV[0] cleared -1803), H-C484 PASS (partial: C14BSNULL[0..1] returned -0x1677 for 0x002802AC/E0, progressed to C14RM[27..31] + CallUniversalProc), H-C485 PASS (partial: eliminated 24.4M-insn 0x169C80 loop and pinpointed Finder NewThread/SetThreadSwitcher callers), H-C486 PASS (partial: -617 cleared, C14THREAD[NEW] id=1, Finder loaded fmn2/icns C14RM[32..44]), H-C487 PASS (partial: GUEST STOP at 0xDEADBEEF cleared, C14MMDEAD[0] returned cleanly to 0x2415E760), H-C488 PASS (partial: exited fnpl scan loop on idx=1, loaded ALRT/DITL 2210, reached clean C13RETURN[0] throwing -108), H-C489 PASS (partial: C14NEWWIN[0] win=0x00B0C638 cleared 0x240D1A18), H-C490 PASS (Finder reached live WaitNextEvent loop: 83 WNE calls, no GUEST STOP, no C13RETURN[0]; C14 closed). H-C480 loaded Finder RF fallback. H-C481 host-preferred Finder `GetResource/Get1Resource` (+`ResErr 0xA60`): 12/12 hits. H-C482 host-preferred Finder `GetHandleSize`: `-19` cleared, progressed to 26 RM calls (10 `STR# id=0` misses). New blocker: `-1803 (-0x70B)` at `0x241215D8` after `SysEnvirons(2,&r)` (`0x24175220`) leaves `systemVersion` < `0x0700`; H-C483 host-prefers/adds Finder `SysEnvirons` returning Mac OS 9.2.2 `SysEnvRec`.
+
+**Observed:** C13 closed with clean Finder `main()` return `r3=0x248605E0` (`C13RETURN[0]` dump has `FF 40` = -192 `resNotFound`) after `InitContextualMenus`, `MMFree`, and 10 post-jump `0x241755AC` vtable-dispatch checks (including `'ciao'`/`'ages'`). Bootloader stages Finder's data fork and loads the System resource fork via `PpcHfsReadResourceFork`+`PpcResForkLoad` (`src/boot/bootloader_impl.c:3023-3028`); Finder's resource fork was never read or registered, and `src/fs/resfork.c` served one global fork only.
+
+**Hypothesis (H-C480):** read `:System Folder:Finder` resource fork in `PpcStageOsRuntime` via `PpcHfsReadResourceFork`, register it as a secondary fallback fork (`PpcResForkLoadFinder`) searched only when the primary System fork misses, so Finder resource lookups resolve while System RF priority and boot are preserved.
+
+**Postconditions / Pass-Fail Gate**
+```powershell
+& .\scripts\bringup-gate.ps1 -Contract C13 -Seconds 240 `
+  -Require @('C14FINDERRF','C13INITRET[0]','C13FINDERJMP[0]') `
+  -StopPattern @('C13RETURN[0]','GUEST STOP')
+```
+Pass requires a validated Finder RF load log (`C14FINDERRF ... loaded=1`), intact C13 handoff/init, and no `GUEST STOP` before the bounded stop.
+
+**Explicit Non-Goals**
+- No Process Manager or Desktop/Event Loop claim during this step.
+- No reordering of System RF priority or binding of unresolved Toolbox imports.
+
+## C15 - First Finder Visuals / Desktop Drawing
+
+**Status:** PASS (closed at H-C509: 1024x21 Platinum menu bar + 6 real Finder top-level menus rendered in 0xRRGGBB00 and blitted via PpcGraphicsBlitToDisplay() across C15MENUBAR[0..6]; 9 real Finder menus with MDEF 63; 2 Finder windows; 18 live WaitNextEvent calls; zero C13RETURN[0], zero GUEST STOP) / H-C491 PARTIAL (C14PBGCI[ROOT] fired, reached C14MMDEAD[1] savedlr=0x2415E350), H-C492 PASS (partial: cleared 0xDEADBEEF, advanced through C14MMDEAD[1..3] + MMAllocateIn), H-C493 PASS (partial: C14PURGE[0..1] cleared 0x2416179C), H-C494 PARTIAL (C14SZFS[0..1] ran with 4MB+4MB yet still failed cmplw against ExpandMem+0x1AE), H-C495 CONFIRMED (em=0x00000000 at 0x02B6), H-C496 PASS (partial: cleared C14THROW[4] err=-108 at 0x24161900), H-C497 CONFIRMED (0x2402B578 entered valid, r31=0xDEADBEEF/r30=2 at epilogue), H-C498 CONFIRMED (0x408EE0DC/0x408EE128 leaked r31=0xDEADBEEF/r30=2), H-C499 PASS (GUEST STOP cleared, C14NEWWIN[1] 200x200 window created, entered WNE[2..3]), H-C500 PASS (partial: -110 at 0x240DE3FC cleared; uncovered C9HOSTSTUB hijacking 0x2416EE6C switch bctr), H-C501 PASS (C9HOSTSTUB[5..63] cleared; Finder cleanly unwound to C13RETURN[0] err=-110 at 89s after 78 RM calls and WNE[0..4]), H-C502 CONFIRMED (C14PBGCI[4] dir=2 idx=0 empty name feeds 0x24054514..0x24054568 -110 throw), H-C503 PASS (partial: -110 eliminated, full 180s gate no C13RETURN/GUEST STOP; uncovered GetNextProcess loop 0x2400D704..0x2400D9E4), H-C504 PASS (Finder live in WaitNextEvent loop: 28 WNE calls, full 180s, zero errors), H-C505 CONFIRMED (Finder called InitGraf, InitWindows, InitMenus, DrawMenuBar, 9x NewMenu+InsertMenu, ShowWindow(0x00B0C700)), H-C506 PARTIAL (updateEvt enqueued but swallowed by C9WNE[2] mask 0x8100), H-C507 PASS (partial: updateEvt delivered to C9WNE[5] 0xFBFF; uncovered ROM NewMenu returning NULL for all 9 menus), H-C508 PASS (all 9 real Finder menus created + MDEF 63 loaded + C15MENUBAR[0] blit=1), H-C509 PASS (C15 closed). Finder is live in WaitNextEvent (H-C490), with DrawMenuBar/InitMenus/ShowWindow/BeginUpdate/PaintRect currently bound to real ROM/System exports. H-C491 returns minimal root-dir metadata from NAT_MEM_H_PBGETCATINFO for ioFDirIndex==-1 && ioDirID==2 (keeping nfErr=-43 for directory scans idx>0).
