@@ -173,7 +173,8 @@ PpcFastConOutEnableCursor (
     return EFI_SUCCESS;
 }
 
-static VOID
+VOID
+EFIAPI
 PpcInstallFastConsole (
     VOID
     )
@@ -205,9 +206,9 @@ PpcInitializeUefiInterface (
     // Initialize the UEFI interface context
     ZeroMem(&g_UefiContext, sizeof(g_UefiContext));
 
-    // Route all console output straight to the 16550 COM1 port before the
-    // first Print; this is what makes soaks fast.
-    PpcInstallFastConsole();
+    // Keep the real UEFI ConOut active during the boot splash and F8 setup
+    // menu so ClearScreen/SetAttribute/SetCursorPosition render on the GOP
+    // display. main.c calls PpcInstallFastConsole() immediately afterward.
 
     g_UefiContext.IsInitialized = TRUE;
     g_UefiContext.ImageHandle = ImageHandle;

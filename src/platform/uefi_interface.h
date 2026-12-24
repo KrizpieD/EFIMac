@@ -205,4 +205,16 @@ PpcResetSystem (
     IN CHAR16*        ResetData OPTIONAL
     );
 
+/**
+  Install the fast COM1 serial console shim on ST->ConOut.
+  Call after the interactive boot splash / F8 setup menu completes so the
+  boot gate renders on the real UEFI/GOP text console while heavy boot logs
+  and the PowerPC interpreter stay fast on serial.
+**/
+VOID
+EFIAPI
+PpcInstallFastConsole (
+    VOID
+    );
+
 #endif // __PPC_UEFI_INTERFACE_H__

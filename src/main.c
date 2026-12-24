@@ -119,6 +119,12 @@ efi_main (
     }
   }
 
+  // Switch ST->ConOut to the fast COM1 serial shim now that the interactive
+  // splash and F8 setup menu are done so self-tests and the PPC interpreter
+  // stay fast on serial.
+  Print(L"\n");
+  PpcInstallFastConsole();
+
   // Honor the configured boot volume (auto-detection when not pinned).
   PpcHfsSetDeviceIndex(BootConfig.BootDeviceIndex);
   

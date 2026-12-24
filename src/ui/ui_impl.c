@@ -4,13 +4,11 @@
  * (5-second countdown with a splash, F8 opens setup) and the interactive
  * configuration menu.
  *
- * All output goes through the EFI text console. Note that
- * PpcInitializeUefiInterface has already swapped ST->ConOut for a shim that
- * only implements OutputString, and that writes to the 16550 COM1 serial
- * port; SetCursorPosition, ClearScreen and SetAttribute are no-ops and
- * QueryMode reports a fixed 80x25. So none of the text below reaches the
- * GOP display - the splash and the menu are serial-only, and the boot gate
- * runs long before the GOP protocol is located in main.c.
+ * All output goes through the real UEFI ST->ConOut text console (GOP display
+ * plus firmware serial mirror). main.c calls PpcInstallFastConsole() only
+ * after PpcBootGateWait / PpcShowConfigMenu finish, so the splash and F8
+ * setup menu render cleanly with colors, clearing, and cursor positioning
+ * while heavy boot and interpreter logs stay fast on COM1.
  */
 
 #include <efi.h>
