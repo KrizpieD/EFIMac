@@ -100,6 +100,22 @@ M68kTraceLine (
 // ---------------------------------------------------------------------------
 M68K_CPU_CONTEXT g_M68kContext = {0};
 BOOLEAN g_M68kInNatCupRun = FALSE;
+extern UINT32 g_C15TrapSeeded;
+static UINT32 g_C15OsTrapLog = 0;
+static UINT32 g_C15SysErrLog = 0;
+static UINT32 g_C15UnimplTrapLog = 0;
+static UINT32 g_C15OvalCnt = 0;
+static UINT32 g_C15AafeLog = 0;
+static UINT32 g_C15BadRtsLog = 0;
+static UINT32 g_C15WfLog = 0;
+static UINT32 g_C15QdErrWLog = 0;
+static UINT32 g_C15GmdLog = 0;
+static UINT32 g_C15Aafe2Log = 0;
+static UINT32 g_C15CtlLog = 0;
+static UINT32 g_C15TgdWLog = 0;
+static UINT32 g_C15MLoopLog = 0;
+extern BOOLEAN NatMemHostOsTrap (UINT16 Opcode, UINT32 *D0, UINT32 *A0, UINT16 *MemErrOut);
+extern UINT32  NatMemHostGetResource (UINT32 Type, INT16 Id, UINT16 *ResErrOut);
 
 // One-shot post-memcpy single-step tracer (diagnostics)
 UINTN g_M68kDebugSteps = 0;
@@ -239,8 +255,8 @@ M68kReadWord (
     IN UINT32 Address
     )
 {
-    return ((UINT16)PpcReadGuestByte (Address) << 8) |
-           (UINT16)PpcReadGuestByte (Address + 1);
+    return ((UINT16)M68kReadByte (Address) << 8) |
+           (UINT16)M68kReadByte (Address + 1);
 }
 
 UINT32
@@ -278,6 +294,24 @@ M68kWriteWord (
     IN UINT16 Value
     )
 {
+    if (g_C15TrapSeeded != 0u && Address >= 0x00000CC8u && Address < 0x00000CCCu && g_C15TgdWLog < 8u) {
+        g_C15TgdWLog++;
+        Print (L"C15TGDW[%u] [0x%08x]=0x%04x pc=0x%08x\n",
+               g_C15TgdWLog - 1u, Address, (UINT32)Value, g_M68kContext.PC - 2u);
+    }
+    if (g_C15TrapSeeded != 0u && Address == 0x00000D6Eu && Value != 0u && g_C15QdErrWLog < 16u) {
+        UINTN K;
+        g_C15QdErrWLog++;
+        Print (L"C15QDERRW[%u] val=0x%04x pc=0x%08x d0=0x%08x a0=0x%08x sp=0x%08x\n",
+               g_C15QdErrWLog - 1u, (UINT32)Value, g_M68kContext.PC - 2u,
+               g_M68kContext.D[0], g_M68kContext.A[0], M68kGetStackPointer ());
+        Print (L"C15QDERING");
+        for (K = 16; K >= 1; K--) {
+            UINTN Idx = (g_LastPcIdx + 256 - K) % 256;
+            Print (L" %08x/%04x", g_LastPcRing[Idx], g_LastOpRing[Idx]);
+        }
+        Print (L"\n");
+    }
     {
         static UINTN RomWatchWHits = 0;
         if (RomWatchWHits < 8 &&
@@ -314,6 +348,11 @@ M68kWriteLong (
     IN UINT32 Value
     )
 {
+    if (g_C15TrapSeeded != 0u && Address >= 0x00000CC8u && Address < 0x00000CCCu && g_C15TgdWLog < 8u) {
+        g_C15TgdWLog++;
+        Print (L"C15TGDWL[%u] [0x%08x]=0x%08x pc=0x%08x\n",
+               g_C15TgdWLog - 1u, Address, Value, g_M68kContext.PC - 2u);
+    }
     {
         // NK dispatch table at 0x12E88. The PPC store path (CpuWrite32) is
         // watched separately and recorded ZERO hits across a full 900 s boot, so
@@ -689,12 +728,18 @@ M68kSetFlagsFromAdd (
     UINT32 SignBit = (Size == 1) ? 0x80 : (Size == 2) ? 0x8000 : 0x80000000;
     UINT32 TruncResult = Result & Mask;
 
-    // C (carry): unsigned overflow
-    if (Result & ~Mask) {
+    // C (carry): unsigned overflow (also update X). For LONG size ~Mask == 0,
+    // so compare TruncResult < Dst matching M68kSetFlagsFromSub.
+    if ((g_C15TrapSeeded != 0u)
+            ? ((Size == 4) ? (TruncResult < (Dst & Mask)) : ((Result & ~Mask) != 0))
+            : ((Result & ~Mask) != 0)) {
         M68kSetFlag (M68K_CCR_C);
         M68kSetFlag (M68K_CCR_X);
     } else {
         M68kClearFlag (M68K_CCR_C);
+        if (g_C15TrapSeeded != 0u) {
+            M68kClearFlag (M68K_CCR_X);
+        }
     }
 
     // N and Z from the truncated result
@@ -845,59 +890,57 @@ M68kIndexedEA (
                            : (INT32)(INT16)(UINT16)RegVal;
     }
 
+    UINT8   Scale = 1u << ((Ext >> 9) & 3);
     if ((Ext & 0x0100) == 0) {
-        // Brief format: d8(An,Xn)
+        // Brief format: d8(An,Xn*scale) — 68020+ supports scale 1/2/4/8.
         INT8 Disp = (INT8)(Ext & 0xFF);
-        return BaseVal + (UINT32)IndexVal + (UINT32)(INT32)Disp;
+        return BaseVal + (UINT32)(IndexVal * (INT32)Scale) + (UINT32)(INT32)Disp;
     }
 
-    // Full format
-    UINT8  Scale   = 1u << ((Ext >> 9) & 3);
+    // Full format (Motorola 68020/030/040 PRM Tables 2-1 & 2-2):
+    //   10 9   8   7   6   5 4     3   2 1 0
+    //   SCALE  1   BS  IS  BDSize  0   I/IS
     BOOLEAN BaseSuppress = (Ext & 0x0080) != 0;
-    BOOLEAN IdxSuppress = (Ext & 0x0040) != 0;
-    UINT8  BdSize = (UINT8)((Ext >> 4) & 3);
-    UINT8  OdSize = (UINT8)((Ext >> 2) & 3);
-    UINT8  IIs    = (UINT8)(Ext & 3);
+    BOOLEAN IdxSuppress  = (Ext & 0x0040) != 0;
+    UINT8   BdSize       = (UINT8)((Ext >> 4) & 3);
+    UINT8   IIs          = (UINT8)(Ext & 7);
 
     INT32 BaseDisp = 0;
-    BOOLEAN AppleBdL = (BdSize == 3); // Reserved BDSize encoding observed in
-                                      // the Apple ROM (ext low byte xF2):
-                                      // behaves as a longword base displace-
-                                      // ment followed by a word outer displ.
-    if (AppleBdL) {
-        BaseDisp = (INT32)M68kFetchLong (g_M68kContext.PC);
-        g_M68kContext.PC += 4;
-    } else if (BdSize == 1 || BdSize == 2) {
+    if (BdSize == 2) {
         BaseDisp = (INT16)M68kFetchWord (g_M68kContext.PC);
         g_M68kContext.PC += 2;
+    } else if (BdSize == 3) {
+        BaseDisp = (INT32)M68kFetchLong (g_M68kContext.PC);
+        g_M68kContext.PC += 4;
+    }
+    // BdSize == 1 is null displacement (0 bytes).
+
+    UINT32 Base      = (BaseSuppress ? 0u : BaseVal) + (UINT32)BaseDisp;
+    UINT32 ScaledIdx = IdxSuppress ? 0u : (UINT32)(IndexVal * (INT32)Scale);
+
+    // I/IS == 0: no memory indirection.
+    if (IIs == 0) {
+        return Base + ScaledIdx;
     }
 
-    UINT32 Base = (BaseSuppress ? 0 : BaseVal) + (UINT32)BaseDisp;
-    UINT32 Tmp;
-
-    switch (IIs) {
-    case 0:  // Address register indirect (no memory indirection)
-        return Base + (IdxSuppress ? 0 : (UINT32)(IndexVal * Scale));
-    case 1:  // Indirect: tmp = [base]; EA = tmp + outer
+    // Bits 1..0 of I/IS encode outer displacement size (1=null, 2=word, 3=long).
+    // Bit 2 selects post-indexed (1) vs pre-indexed (0) when IS == 0.
+    UINT8   OdSize  = (UINT8)(IIs & 3);
+    BOOLEAN PostIdx = (!IdxSuppress && (IIs & 4) != 0);
+    UINT32  Tmp;
+    if (PostIdx) {
+        Tmp = M68kReadLong (Base) + ScaledIdx;
+    } else if (IdxSuppress) {
         Tmp = M68kReadLong (Base);
-        break;
-    case 2:  // Post-indexed indirect: tmp = [base]; EA = tmp + idx + outer
-        Tmp = M68kReadLong (Base) +
-              (IdxSuppress ? 0 : (UINT32)(IndexVal * Scale));
-        break;
-    default: // Pre-indexed indirect: tmp = [base + idx]; EA = tmp + outer
-        Tmp = M68kReadLong (Base +
-              (IdxSuppress ? 0 : (UINT32)(IndexVal * Scale)));
-        break;
+    } else {
+        Tmp = M68kReadLong (Base + ScaledIdx);
     }
 
     INT32 OuterDisp = 0;
-    if (OdSize == 1 || (AppleBdL && OdSize == 0)) {
-        // Apple reserved encoding carries a word outer displacement even
-        // with ODSize=00.
+    if (OdSize == 2) {
         OuterDisp = (INT16)M68kFetchWord (g_M68kContext.PC);
         g_M68kContext.PC += 2;
-    } else if (OdSize == 2) {
+    } else if (OdSize == 3) {
         OuterDisp = (INT32)M68kFetchLong (g_M68kContext.PC);
         g_M68kContext.PC += 4;
     }
@@ -1045,7 +1088,8 @@ M68kReadEA (
     // Handle pre-decrement BEFORE reading (needs size info)
     if (Mode == 4) {
         UINT8 DecSize = (Size == M68K_SIZE_LONG) ? 4 :
-                        (Size == M68K_SIZE_WORD) ? 2 : 2;
+                        (Size == M68K_SIZE_WORD) ? 2 :
+                        ((g_C15TrapSeeded != 0u && Reg != 7) ? 1 : 2);
         UINT32 Base = (Reg == 7) ? M68kGetStackPointer ()
                                  : g_M68kContext.A[Reg];
         M68kWriteAn (Reg, Base - DecSize);
@@ -1064,13 +1108,14 @@ M68kReadEA (
     if (Mode == 3) {
         UINT8 IncSize = (Size == M68K_SIZE_LONG) ? 4 :
                         (Size == M68K_SIZE_WORD) ? 2 : 1;
-        // An is always incremented by at least 2 for word/long per 68000 rules
-        if (IncSize < 2) IncSize = 2;
+        // Only A7 is forced to step by 2 for byte ops per 68000 rules;
+        // A0..A6 must step by 1 (H-C562).
+        if (IncSize < 2 && (g_C15TrapSeeded == 0u || Reg == 7)) IncSize = 2;
         UINT32 Base = (Reg == 7) ? M68kGetStackPointer () : g_M68kContext.A[Reg];
         M68kWriteAn (Reg, Base + IncSize);
     }
 
-    if (Mode == 3 || Mode == 4) {
+    if (Mode >= 2) {
         g_EaCacheOpcode = (UINT16)(Opcode & 0x003Fu);
         g_EaCacheSize = Size;
         g_EaCacheAddress = EA;
@@ -1106,7 +1151,7 @@ M68kWriteEA (
 
     UINT32 EA;
     BOOLEAN UseCache = (g_EaCacheValid &&
-                        (Mode == 3 || Mode == 4) &&
+                        Mode >= 2 &&
                         g_EaCacheOpcode == (UINT16)(Opcode & 0x003Fu) &&
                         g_EaCacheSize == Size);
     if (UseCache) {
@@ -1120,7 +1165,7 @@ M68kWriteEA (
         if (Mode == 4) {
             UINT8 DecSize = (Size == M68K_SIZE_LONG) ? 4 :
                             (Size == M68K_SIZE_WORD) ? 2 : 1;
-            if (DecSize < 2) DecSize = 2;
+            if (DecSize < 2 && (g_C15TrapSeeded == 0u || Reg == 7)) DecSize = 2;
             UINT32 Base = (Reg == 7) ? M68kGetStackPointer () : g_M68kContext.A[Reg];
             M68kWriteAn (Reg, Base - DecSize);
             EA = (Reg == 7) ? M68kGetStackPointer () : g_M68kContext.A[Reg];
@@ -1135,7 +1180,7 @@ M68kWriteEA (
     if (!UseCache && Mode == 3) {
         UINT8 IncSize = (Size == M68K_SIZE_LONG) ? 4 :
                         (Size == M68K_SIZE_WORD) ? 2 : 1;
-        if (IncSize < 2) IncSize = 2;
+        if (IncSize < 2 && (g_C15TrapSeeded == 0u || Reg == 7)) IncSize = 2;
         UINT32 Base = (Reg == 7) ? M68kGetStackPointer () : g_M68kContext.A[Reg];
         M68kWriteAn (Reg, Base + IncSize);
     }
@@ -1189,6 +1234,7 @@ M68kExecuteMove (
     } else {
         // Memory destination: construct EA opcode for the destination
         UINT16 DstEa = ((DstMode & 7) << 3) | (DstReg & 7);
+        g_EaCacheValid = FALSE;
         M68kWriteEA (DstEa, Size, SrcVal);
     }
 
@@ -1551,8 +1597,9 @@ M68kExecuteLink (
     )
 {
     UINT8 An = Opcode & 7;
-    INT16 Offset = (INT16)M68kFetchWord (g_M68kContext.PC);
-    g_M68kContext.PC += 2;
+    UINT32 BasePC = g_M68kContext.PC;
+    INT16 Offset = (INT16)M68kFetchWord (BasePC);
+    g_M68kContext.PC = BasePC + 2u;
     UINT32 Base = (An == 7) ? M68kGetStackPointer () : g_M68kContext.A[An];
     M68kPushLong (Base);
     M68kWriteAn (An, M68kGetStackPointer ());
@@ -1708,12 +1755,12 @@ M68kExecuteBranch (
     case 0x7: TakeBranch = M68kTestFlag (M68K_CCR_Z); break;                                  // BEQ
     case 0x8: TakeBranch = !M68kTestFlag (M68K_CCR_V); break;                                 // BVC
     case 0x9: TakeBranch = M68kTestFlag (M68K_CCR_V); break;                                  // BVS
-    case 0xA: TakeBranch = !(M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;  // BPL
-    case 0xB: TakeBranch = (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;   // BMI
-    case 0xC: TakeBranch = (M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) && !M68kTestFlag (M68K_CCR_Z); break; // BGT
-    case 0xD: TakeBranch = (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) || M68kTestFlag (M68K_CCR_Z); break;  // BLE
-    case 0xE: TakeBranch = !(M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;  // BGE
-    case 0xF: TakeBranch = (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;   // BLT
+    case 0xA: TakeBranch = (g_C15TrapSeeded != 0u) ? !M68kTestFlag (M68K_CCR_N) : !(M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break; // BPL
+    case 0xB: TakeBranch = (g_C15TrapSeeded != 0u) ? M68kTestFlag (M68K_CCR_N) : (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;   // BMI
+    case 0xC: TakeBranch = (g_C15TrapSeeded != 0u) ? (M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) : ((M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) && !M68kTestFlag (M68K_CCR_Z)); break; // BGE
+    case 0xD: TakeBranch = (g_C15TrapSeeded != 0u) ? (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) : ((M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) || M68kTestFlag (M68K_CCR_Z)); break;  // BLT
+    case 0xE: TakeBranch = (g_C15TrapSeeded != 0u) ? ((M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) && !M68kTestFlag (M68K_CCR_Z)) : !(M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break; // BGT
+    case 0xF: TakeBranch = (g_C15TrapSeeded != 0u) ? ((M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) || M68kTestFlag (M68K_CCR_Z)) : (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;   // BLE
     default:  TakeBranch = FALSE; break;
     }
 
@@ -1803,13 +1850,14 @@ M68kExecuteDbcc (
 {
     UINT8 Condition = (Opcode >> 8) & 0xF;
     UINT8 Dn = Opcode & 7;
-    INT16 Offset = (INT16)M68kFetchWord (g_M68kContext.PC);
-    g_M68kContext.PC += 2;
+    UINT32 BasePC = g_M68kContext.PC;
+    INT16 Offset = (INT16)M68kFetchWord (BasePC);
+    g_M68kContext.PC = BasePC + 2u;
 
     BOOLEAN ConditionMet;
     switch (Condition) {
-    case 0x0: ConditionMet = FALSE; break;  // DBRA (always false)
-    case 0x1: ConditionMet = TRUE;  break;  // DBSR (always true)
+    case 0x0: ConditionMet = (g_C15TrapSeeded != 0u) ? TRUE  : FALSE; break; // DBT (always true)
+    case 0x1: ConditionMet = (g_C15TrapSeeded != 0u) ? FALSE : TRUE;  break; // DBF/DBRA (always false)
     case 0x2: ConditionMet = !M68kTestFlag (M68K_CCR_C) && !M68kTestFlag (M68K_CCR_Z); break;
     case 0x3: ConditionMet = M68kTestFlag (M68K_CCR_C) || M68kTestFlag (M68K_CCR_Z); break;
     case 0x4: ConditionMet = !M68kTestFlag (M68K_CCR_C); break;
@@ -1820,10 +1868,10 @@ M68kExecuteDbcc (
     case 0x9: ConditionMet = M68kTestFlag (M68K_CCR_V); break;
     case 0xA: ConditionMet = !M68kTestFlag (M68K_CCR_N); break;
     case 0xB: ConditionMet = M68kTestFlag (M68K_CCR_N); break;
-    case 0xC: ConditionMet = (M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) && !M68kTestFlag (M68K_CCR_Z); break;
-    case 0xD: ConditionMet = (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) || M68kTestFlag (M68K_CCR_Z); break;
-    case 0xE: ConditionMet = !(M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;
-    case 0xF: ConditionMet = (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;
+    case 0xC: ConditionMet = (g_C15TrapSeeded != 0u) ? (M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) : ((M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) && !M68kTestFlag (M68K_CCR_Z)); break; // DBGE
+    case 0xD: ConditionMet = (g_C15TrapSeeded != 0u) ? (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) : ((M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) || M68kTestFlag (M68K_CCR_Z)); break;  // DBLT
+    case 0xE: ConditionMet = (g_C15TrapSeeded != 0u) ? ((M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) && !M68kTestFlag (M68K_CCR_Z)) : !(M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break; // DBGT
+    case 0xF: ConditionMet = (g_C15TrapSeeded != 0u) ? ((M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) || M68kTestFlag (M68K_CCR_Z)) : (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;   // DBLE
     default:  ConditionMet = FALSE; break;
     }
 
@@ -1835,7 +1883,7 @@ M68kExecuteDbcc (
 
     // If counter hasn't reached -1, branch back
     if ((g_M68kContext.D[Dn] & 0xFFFF) != 0xFFFF) {
-        g_M68kContext.PC = (UINT32)((INT32)g_M68kContext.PC + (INT32)Offset);
+        g_M68kContext.PC = (UINT32)((INT32)((g_C15TrapSeeded != 0u) ? BasePC : g_M68kContext.PC) + (INT32)Offset);
     }
 }
 
@@ -2894,6 +2942,38 @@ M68kExecuteInstruction (
         return 0;
     }
 
+    if (g_C15TrapSeeded != 0u && g_M68kContext.PC == 0x4085B08Eu && g_C15MLoopLog < 6u) {
+        UINT32 A1 = g_M68kContext.A[1];
+        g_C15MLoopLog++;
+        Print (L"C15MLOOP[%u] a1=0x%08x lastM=%u lastH=%u d1=0x%08x d2=0x%04x d3=0x%04x\n",
+               g_C15MLoopLog - 1u, A1,
+               (UINT32)M68kReadWord (A1),
+               (UINT32)M68kReadWord (A1 + (UINT32)M68kReadWord (A1) + 6u),
+               g_M68kContext.D[1],
+               g_M68kContext.D[2] & 0xFFFFu,
+               g_M68kContext.D[3] & 0xFFFFu);
+    }
+    // H-C569: _SetEntries (0x40889800 / alias 0xFFC89800) is called directly
+    // via ToolTrapTable slot 0x16FC. On a 32-bit directType (gdType == 2)
+    // GDevice there is no hardware CLUT to update; treat it as a clean no-op
+    // (rtd #8) instead of setting QDErr = -155 (0xFF65) and poisoning Finder.
+    if (g_C15TrapSeeded != 0u &&
+        (g_M68kContext.PC == 0x40889800u || g_M68kContext.PC == 0xFFC89800u)) {
+        UINT32 GdH = M68kReadLong (0x0CC8u);
+        UINT32 GdP = (GdH != 0u) ? M68kReadLong (GdH) : 0u;
+        UINT16 GdType = (GdP != 0u) ? M68kReadWord (GdP + 4u) : 0xFFFFu;
+        Print (L"C15SETE pc=0x%08x gdH=0x%08x gdP=0x%08x gdType=0x%04x\n",
+               g_M68kContext.PC, GdH, GdP, (UINT32)GdType);
+        if (GdP == 0u || GdType == 2u) {
+            UINT32 Sp = M68kGetStackPointer ();
+            UINT32 RetPc = M68kReadLong (Sp);
+            M68kWriteAn (7, Sp + 12u);
+            g_M68kContext.D[0] = 0u;
+            g_M68kContext.PC = RetPc;
+            return 1;
+        }
+    }
+
     // ---- Native-emulator vector zone skip --------------------------------
     // On a real PowerPC Mac the DRAME keeps its vector/table page allocated
     // in the OS's high native zone (here 0x60xxxxxx-0x7Dxxxxxx, next to the
@@ -3867,6 +3947,48 @@ M68kExecuteInstruction (
         if ((Opcode & 0xFFC0) == 0x4C00) {
             UINT16 W = M68kReadWord (g_M68kContext.PC);
             g_M68kContext.PC += 2;
+            UINT8 EaOp = Opcode & 0x3F;
+            if (g_C15TrapSeeded != 0u) {
+                // H-C545: exact Motorola 68020+ PRM encoding:
+                //   bits14-12 = Dl, bit11 = signed, bit10 = 64-bit, bits2-0 = Dh.
+                BOOLEAN IsSigned = (W >> 11) & 1;
+                UINT8   Dl       = (W >> 12) & 7;
+                BOOLEAN Sz64     = (W >> 10) & 1;
+                UINT8   Dh       = W & 7;
+                UINT32  SrcVal   = M68kReadEA (EaOp, M68K_SIZE_LONG);
+                UINT32  DstVal   = g_M68kContext.D[Dl];
+                UINT64  Product64;
+                UINT32  Lo32, Hi32;
+                if (IsSigned) {
+                    Product64 = (UINT64)((INT64)(INT32)DstVal * (INT64)(INT32)SrcVal);
+                } else {
+                    Product64 = (UINT64)DstVal * (UINT64)SrcVal;
+                }
+                Lo32 = (UINT32)(Product64 & 0xFFFFFFFFu);
+                Hi32 = (UINT32)(Product64 >> 32);
+                M68kClearFlag (M68K_CCR_C);
+                if (Sz64) {
+                    g_M68kContext.D[Dh] = Hi32;
+                    g_M68kContext.D[Dl] = Lo32;
+                    M68kClearFlag (M68K_CCR_V);
+                    if (Lo32 == 0u && Hi32 == 0u) M68kSetFlag (M68K_CCR_Z);
+                    else                          M68kClearFlag (M68K_CCR_Z);
+                    if (Hi32 & 0x80000000u)       M68kSetFlag (M68K_CCR_N);
+                    else                          M68kClearFlag (M68K_CCR_N);
+                } else {
+                    g_M68kContext.D[Dl] = Lo32;
+                    M68kSetFlagsFromResult (Lo32, M68K_SIZE_LONG);
+                    if (IsSigned) {
+                        UINT32 SignExt = (Lo32 & 0x80000000u) ? 0xFFFFFFFFu : 0u;
+                        if (Hi32 != SignExt) M68kSetFlag (M68K_CCR_V);
+                        else                 M68kClearFlag (M68K_CCR_V);
+                    } else {
+                        if (Hi32 != 0u) M68kSetFlag (M68K_CCR_V);
+                        else            M68kClearFlag (M68K_CCR_V);
+                    }
+                }
+                break;
+            }
             BOOLEAN IsSigned = (W >> 15) & 1;
             UINT8 Dl = (W >> 12) & 7;
             BOOLEAN Sz64 = (W >> 11) & 1;
@@ -3875,7 +3997,6 @@ M68kExecuteInstruction (
             // always a full LONG literal that must be consumed from the
             // instruction stream.
             UINT32 SrcVal;
-            UINT8 EaOp = Opcode & 0x3F;
             if ((EaOp & 0x38) == 0x38) {
                 SrcVal = M68kFetchLong (g_M68kContext.PC);
                 g_M68kContext.PC += 4;
@@ -3933,16 +4054,41 @@ M68kExecuteInstruction (
             INT16 Disp = (INT16)M68kReadWord (g_M68kContext.PC);
             UINT32 NewPC = M68kPopLong ();
             g_M68kContext.PC = NewPC;
-            g_M68kContext.A[7] += (UINT32)(2 + Disp);
+            M68kSetStackPointer ((UINT32)((INT32)M68kGetStackPointer () + (INT32)Disp));
             break;
         }
         // RTS: 0100 1110 0111 0101
         if (Opcode == 0x4E75) {
             UINT32 NewPC = M68kPopLong ();
+            BOOLEAN CupFixed = (g_M68kInNatCupRun && g_C15TrapSeeded != 0u);
             BOOLEAN RtsOk = ((NewPC & 1) == 0) &&
                             (NewPC < 0x00100000u ||
+                             (CupFixed &&
+                              NewPC >= 0x00FFF000u && NewPC < 0x00FFF080u) ||
                              (NewPC >= 0x40800000u && (NewPC < 0x41000000u || NewPC >= 0xFFC00000u)));
-            if (!RtsOk) {
+            if (CupFixed && g_C15BadRtsLog < 4u &&
+                ((NewPC & 1u) != 0u ||
+                 NewPC >= 0xFFF00000u ||
+                 (NewPC >= 0x01000000u && NewPC < 0x40800000u) ||
+                 (NewPC >= 0x41000000u && NewPC < 0xFFC00000u))) {
+                UINTN K;
+                UINT32 Sp = M68kGetStackPointer ();
+                g_C15BadRtsLog++;
+                Print (L"C15BADRTS[%u] pc=0x%08x newpc=0x%08x sp=0x%08x a6=0x%08x "
+                       L"stk=%08x %08x %08x %08x %08x %08x\n",
+                       g_C15BadRtsLog - 1u, g_M68kContext.PC - 2u, NewPC,
+                       Sp, g_M68kContext.A[6],
+                       M68kReadLong (Sp), M68kReadLong (Sp + 4u),
+                       M68kReadLong (Sp + 8u), M68kReadLong (Sp + 12u),
+                       M68kReadLong (Sp + 16u), M68kReadLong (Sp + 20u));
+                Print (L"C15BRTSRING");
+                for (K = 32; K >= 1; K--) {
+                    UINTN Idx = (g_LastPcIdx + 256 - K) % 256;
+                    Print (L" %08x/%04x", g_LastPcRing[Idx], g_LastOpRing[Idx]);
+                }
+                Print (L"\nC15BRTS_DONE\n");
+            }
+            if (!RtsOk && !CupFixed) {
                 // Dead-table sentinel fast path: NK init routines tail-call
                 // through RAM tables our environment never populated; when a
                 // LINK A6 frame anchor is present, unwind faithfully.
@@ -4280,10 +4426,10 @@ M68kExecuteInstruction (
             case 0x9: Set = M68kTestFlag (M68K_CCR_V); break;
             case 0xA: Set = !M68kTestFlag (M68K_CCR_N); break;
             case 0xB: Set = M68kTestFlag (M68K_CCR_N); break;
-            case 0xC: Set = (M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) && !M68kTestFlag (M68K_CCR_Z); break;
-            case 0xD: Set = (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) || M68kTestFlag (M68K_CCR_Z); break;
-            case 0xE: Set = !(M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;
-            case 0xF: Set = (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;
+            case 0xC: Set = (g_C15TrapSeeded != 0u) ? (M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) : ((M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) && !M68kTestFlag (M68K_CCR_Z)); break; // SGE
+            case 0xD: Set = (g_C15TrapSeeded != 0u) ? (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) : ((M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) || M68kTestFlag (M68K_CCR_Z)); break;  // SLT
+            case 0xE: Set = (g_C15TrapSeeded != 0u) ? ((M68kTestFlag (M68K_CCR_N) == M68kTestFlag (M68K_CCR_V)) && !M68kTestFlag (M68K_CCR_Z)) : !(M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break; // SGT
+            case 0xF: Set = (g_C15TrapSeeded != 0u) ? ((M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)) || M68kTestFlag (M68K_CCR_Z)) : (M68kTestFlag (M68K_CCR_N) != M68kTestFlag (M68K_CCR_V)); break;   // SLE
             default: Set = FALSE; break;
             }
             M68kWriteEA (EaOpcode, M68K_SIZE_BYTE, Set ? 0xFF : 0x00);
@@ -4444,8 +4590,7 @@ M68kExecuteInstruction (
                     if ((INT32)Result < 0) M68kSetFlag (M68K_CCR_N);
                     else                   M68kClearFlag (M68K_CCR_N);
                 }
-                if (Result == 0) M68kSetFlag (M68K_CCR_Z);   // Z ANDed
-                else             M68kClearFlag (M68K_CCR_Z);
+                if (Result != 0) M68kClearFlag (M68K_CCR_Z); // Z only cleared
                 if (M68kTestFlag (M68K_CCR_C)) M68kSetFlag (M68K_CCR_X);
                 else                           M68kClearFlag (M68K_CCR_X);
                 if (IsMemory) {
@@ -4464,6 +4609,148 @@ M68kExecuteInstruction (
     }
 
     case 0xA: {
+        // H-C521: route core OS Memory Manager traps through the unified
+        // NatMem heap once Finder handoff has seeded trap tables.
+        if (g_C15TrapSeeded != 0u && (Opcode & 0xF800u) == 0xA000u) {
+            // H-C573: handle _Control (0xA004/0xA204) for our virtual 32-bit
+            // video driver (GDevice.gdRefNum == -33 / 0xFFDF) so SetEntries
+            // (0x408898D8) does not return badUnitErr (-21) and throw in Finder.
+            if ((Opcode & 0xF9FFu) == 0xA004u) {
+                UINT32 Pb = g_M68kContext.A[0];
+                if (g_C15CtlLog < 8u) {
+                    g_C15CtlLog++;
+                    Print (L"C15CTL[%u] op=0x%04x pc=0x%08x pb=0x%08x ref=%d cs=%u\n",
+                           g_C15CtlLog - 1u, (UINT32)Opcode, g_M68kContext.PC - 2u, Pb,
+                           (Pb != 0u) ? (INT32)(INT16)M68kReadWord (Pb + 0x18u) : 0,
+                           (Pb != 0u) ? (UINT32)M68kReadWord (Pb + 0x1Au) : 0u);
+                }
+                if (Pb != 0u) {
+                    UINT16 Ref = M68kReadWord (Pb + 0x18u);
+                    UINT16 Cs  = M68kReadWord (Pb + 0x1Au);
+                    if (Ref == 0xFFDFu || (Ref == 0u && Cs == 3u)) {
+                        M68kWriteWord (Pb + 0x10u, 0u);   /* ioResult = noErr */
+                        g_M68kContext.D[0] = 0u;
+                        M68kWriteWord (0x00000220u, 0u);
+                        g_M68kContext.SR &= (UINT16)~(M68K_CCR_N | M68K_CCR_Z | M68K_CCR_V | M68K_CCR_C);
+                        g_M68kContext.SR |= M68K_CCR_Z;
+                        break;
+                    }
+                }
+            }
+            // H-C559: ROM OSTrapTable[0x2E] (0x40833660) dispatches via
+            // unimplemented NK F-line opcodes 0xFC12/0xFC14, making every
+            // _BlockMove/_BlockMoveData in 68K ROM a silent no-op.
+            if ((Opcode & 0xF9FFu) == 0xA02Eu) {
+                UINT32 Src = g_M68kContext.A[0];
+                UINT32 Dst = g_M68kContext.A[1];
+                UINT32 Len = g_M68kContext.D[0];
+                if (Len != 0u && Len <= 0x02000000u && Src != Dst) {
+                    UINT32 K;
+                    if (Dst > Src && Dst - Src < Len) {
+                        for (K = Len; K > 0u; K--) {
+                            M68kWriteByte (Dst + K - 1u, M68kReadByte (Src + K - 1u));
+                        }
+                    } else {
+                        for (K = 0u; K < Len; K++) {
+                            M68kWriteByte (Dst + K, M68kReadByte (Src + K));
+                        }
+                    }
+                }
+                g_M68kContext.D[0] = 0u;
+                M68kWriteWord (0x00000220u, 0u);
+                g_M68kContext.SR &= (UINT16)~(M68K_CCR_N | M68K_CCR_Z | M68K_CCR_V | M68K_CCR_C);
+                g_M68kContext.SR |= M68K_CCR_Z;
+                break;
+            }
+            UINT32 D0Val = g_M68kContext.D[0];
+            UINT32 A0Val = g_M68kContext.A[0];
+            UINT16 MemErr = 0u;
+            if (NatMemHostOsTrap (Opcode, &D0Val, &A0Val, &MemErr)) {
+                g_M68kContext.D[0] = D0Val;
+                g_M68kContext.A[0] = A0Val;
+                M68kWriteWord (0x00000220u, MemErr);
+                g_M68kContext.SR &= (UINT16)~(M68K_CCR_N | M68K_CCR_Z | M68K_CCR_V | M68K_CCR_C);
+                if (D0Val == 0u) {
+                    g_M68kContext.SR |= M68K_CCR_Z;
+                } else if ((INT32)D0Val < 0) {
+                    g_M68kContext.SR |= M68K_CCR_N;
+                }
+                break;
+            }
+            if (g_C15OsTrapLog < 32u) {
+                g_C15OsTrapLog++;
+                Print (L"C15OSTRAP[%u] op=0x%04x pc=0x%08x d0=0x%08x a0=0x%08x\n",
+                       g_C15OsTrapLog - 1u, (UINT32)Opcode,
+                       g_M68kContext.PC - 2u, D0Val, A0Val);
+            }
+        }
+        // H-C568: handle _MixedModeMagic (0xAAFE) fat RoutineDescriptors
+        // (e.g. Platinum WDEF 124/0, MBDF 63, MDEF 63 'Joy!peffpwpc').
+        // Decodes procInfo for kPascalStackBased arg/result sizes, logs
+        // C15AAFE2[n], clears the result slot, pops args, and returns.
+        if (g_C15TrapSeeded != 0u && Opcode == 0xAAFEu) {
+            UINT32 Desc = g_M68kContext.PC - 2u;
+            UINT32 ProcInfo = M68kReadLong (Desc + 0x0Cu);
+            UINT8  Isa = M68kReadByte (Desc + 0x11u);
+            UINT16 Flags = M68kReadWord (Desc + 0x12u);
+            UINT32 Tag = M68kReadLong (Desc - 8u);
+            UINT32 Sp = M68kGetStackPointer ();
+            UINT32 RetPc = M68kReadLong (Sp);
+            UINT32 ResCode = (ProcInfo >> 4) & 3u;
+            UINT32 ResBytes = (ResCode == 3u) ? 4u : (ResCode != 0u ? 2u : 0u);
+            UINT32 ArgBytes = 0u;
+            UINT32 Shift;
+            for (Shift = 6u; Shift <= 28u; Shift += 2u) {
+                UINT32 Code = (ProcInfo >> Shift) & 3u;
+                if (Code == 0u) { break; }
+                ArgBytes += (Code == 3u) ? 4u : 2u;
+            }
+            if (g_C15Aafe2Log < 24u) {
+                g_C15Aafe2Log++;
+                Print (L"C15AAFE2[%u] desc=0x%08x tag=%08x info=0x%08x isa=%u flg=0x%04x "
+                       L"args=%u res=%u ret=0x%08x sp=0x%08x w=%04x,%04x,%04x,%04x\n",
+                       g_C15Aafe2Log - 1u, Desc, Tag, ProcInfo, (UINT32)Isa,
+                       (UINT32)Flags, ArgBytes, ResBytes, RetPc, Sp,
+                       (UINT32)M68kReadWord (Sp + 4u),
+                       (UINT32)M68kReadWord (Sp + 6u),
+                       (UINT32)M68kReadWord (Sp + 8u),
+                       (UINT32)M68kReadWord (Sp + 10u));
+            }
+            if ((ProcInfo & 0x0Fu) == 0u) {
+                if (ResBytes == 4u) { M68kWriteLong (Sp + 4u + ArgBytes, 0u); }
+                else if (ResBytes == 2u) { M68kWriteWord (Sp + 4u + ArgBytes, 0u); }
+                M68kWriteAn (7, Sp + 4u + ArgBytes);
+            } else {
+                M68kWriteAn (7, Sp + 4u);
+            }
+            g_M68kContext.D[0] = 0u;
+            g_M68kContext.PC = RetPc;
+            break;
+        }
+        // H-C539: read-only log of _SysError (0xA9C9) during Finder bring-up.
+        if (g_C15TrapSeeded != 0u && Opcode == 0xA9C9u && g_C15SysErrLog < 24u) {
+            UINT32 Sp = M68kGetStackPointer ();
+            g_C15SysErrLog++;
+            Print (L"C15SYSERR[%u] pc=0x%08x d0=0x%08x a0=0x%08x a1=0x%08x sp=0x%08x "
+                   L"ret=0x%08x [0C70]=0x%08x [0C6C]=0x%08x\n",
+                   g_C15SysErrLog - 1u, g_M68kContext.PC - 2u,
+                   g_M68kContext.D[0], g_M68kContext.A[0], g_M68kContext.A[1],
+                   Sp, M68kReadLong (Sp),
+                   M68kReadLong (0x0C70u), M68kReadLong (0x0C6Cu));
+        }
+        // H-C535: serve 68K _GetResource (0xA9A0) and _Get1Resource (0xA81F)
+        // from the staged System/Finder resource forks.
+        if (g_C15TrapSeeded != 0u && (Opcode == 0xA9A0u || Opcode == 0xA81Fu)) {
+            UINT32 Sp = M68kGetStackPointer ();
+            INT16  ResId = (INT16)M68kReadWord (Sp);
+            UINT32 ResType = M68kReadLong (Sp + 2u);
+            UINT16 ResErr = 0u;
+            UINT32 Hnd = NatMemHostGetResource (ResType, ResId, &ResErr);
+            M68kWriteLong (Sp + 6u, Hnd);
+            M68kSetStackPointer (Sp + 6u);
+            M68kWriteWord (0x00000A60u, ResErr);
+            break;
+        }
         // Line A (Mac Toolbox traps). The NK-side ROM uses A-line traps as
         // service calls with a selector in D0 (e.g. $A080, $A06E); the real
         // machine dispatches them through the emulator's kernel trap table.
@@ -4671,10 +4958,35 @@ M68kExecuteInstruction (
                 if (!NkService) {
                     UINT32 TblBase = 0x40800000u +
                                      M68kReadLong (0x40800022u);
-                    UINT32 Idx = (Opcode > 0xA800u)
+                    UINT32 Idx = (Opcode >= 0xA800u)
                                  ? (Opcode & 0x03FFu)
                                  : ((Opcode & 0x00FFu) + 0x400u);
                     UINT32 Handler = M68kReadLong (TblBase + Idx * 4);
+                    // H-C542: 0 means unimplemented ROM slot; do NOT add
+                    // 0x40800000 (which jumps to the ROM cold-reset vector!).
+                    if (Handler == 0u) {
+                        if (g_C15TrapSeeded != 0u && Opcode == 0xAAFEu && g_C15AafeLog < 4u) {
+                            UINT32 Rd = g_M68kContext.PC - 2u;
+                            UINT32 K;
+                            g_C15AafeLog++;
+                            Print (L"C15AAFE[%u] rd=0x%08x ret=0x%08x d0=0x%08x d5=0x%08x d6=0x%08x d7=0x%08x:",
+                                   g_C15AafeLog - 1u, Rd, M68kReadLong (M68kGetStackPointer ()),
+                                   g_M68kContext.D[0], g_M68kContext.D[5],
+                                   g_M68kContext.D[6], g_M68kContext.D[7]);
+                            for (K = 0u; K < 48u; K += 4u) {
+                                Print (L" %08x", M68kReadLong (Rd + K));
+                            }
+                            Print (L"\n");
+                            if (g_C15AafeLog == 1u) { Print (L"C15AAFE_DONE\n"); }
+                        }
+                        if (g_C15TrapSeeded != 0u && g_C15UnimplTrapLog < 16u) {
+                            g_C15UnimplTrapLog++;
+                            Print (L"C15UNIMPL[%u] op=0x%04x pc=0x%08x d0=0x%08x\n",
+                                   g_C15UnimplTrapLog - 1u, (UINT32)Opcode,
+                                   g_M68kContext.PC - 2u, g_M68kContext.D[0]);
+                        }
+                        break;
+                    }
                     // Table stores ROM-relative offsets for OS traps.
                     if (Handler < 0x400000u) {
                         Handler += 0x40800000u;
@@ -4748,8 +5060,12 @@ M68kExecuteInstruction (
             } else {
                 g_M68kContext.D[(Opcode >> 9) & 7] = DstVal * SrcVal;
             }
-        } else if (SubBits == 4) {
+        } else if (SubBits == 4 &&
+                   (g_C15TrapSeeded == 0u ||
+                    M68kGetMode (Opcode) == 0 || M68kGetMode (Opcode) == 1)) {
             // ABCD with proper BCD adjust and X/Z/C semantics.
+            // H-C565: ABCD is only Mode 0 (Dy,Dx) or Mode 1 (-(Ay),-(Ax));
+            // Mode >= 2 is AND.B Dn,<ea>.
             UINT8 Dst = (Opcode >> 9) & 7;
             UINT8 Src = Opcode & 7;
             BOOLEAN IsMemory = (Opcode >> 3) & 1;
@@ -4841,15 +5157,14 @@ M68kExecuteInstruction (
                     Result = (UINT32)T;
                     if (T > 0xFFFFFFFFull) M68kSetFlag (M68K_CCR_C);
                     else                   M68kClearFlag (M68K_CCR_C);
-                    if (~(DstVal ^ SrcVal) & (DstVal ^ Result) >> ShiftN)
+                    if (((~(DstVal ^ SrcVal) & (DstVal ^ Result)) >> ShiftN) & 1u)
                         M68kSetFlag (M68K_CCR_V);
                     else
                         M68kClearFlag (M68K_CCR_V);
                     if ((INT32)Result < 0) M68kSetFlag (M68K_CCR_N);
                     else                   M68kClearFlag (M68K_CCR_N);
                 }
-                if (Result == 0) M68kSetFlag (M68K_CCR_Z);   // Z ANDed
-                else             M68kClearFlag (M68K_CCR_Z);
+                if (Result != 0) M68kClearFlag (M68K_CCR_Z); // Z only cleared
                 if (M68kTestFlag (M68K_CCR_C)) M68kSetFlag (M68K_CCR_X);
                 else                           M68kClearFlag (M68K_CCR_X);
                 if (IsMemory) {
@@ -4868,6 +5183,96 @@ M68kExecuteInstruction (
     }
 
     case 0xE: {
+        // H-C566: 68020+ bitfield instructions (BFTST/BFEXTU/BFCHG/BFEXTS/
+        // BFCLR/BFFFO/BFSET/BFINS) share group 0xE with encoding 1110 1xxx 11.
+        if (g_C15TrapSeeded != 0u && (Opcode & 0xF8C0u) == 0xE8C0u) {
+            UINT16 Ext = M68kFetchWord (g_M68kContext.PC);
+            UINT8  BfOp = (UINT8)((Opcode >> 8) & 7u);
+            UINT8  EaMode = M68kGetMode (Opcode);
+            UINT8  EaReg = M68kGetRn (Opcode);
+            UINT8  DstReg = (UINT8)((Ext >> 12) & 7u);
+            INT32  Offset = ((Ext >> 11) & 1u)
+                            ? (INT32)g_M68kContext.D[(Ext >> 6) & 7u]
+                            : (INT32)((Ext >> 6) & 0x1Fu);
+            UINT32 Width = ((Ext >> 5) & 1u)
+                           ? (g_M68kContext.D[Ext & 7u] & 0x1Fu)
+                           : (UINT32)(Ext & 0x1Fu);
+            UINT32 BaseEA = 0u;
+            UINT32 Val = 0u;
+            UINT32 I;
+            UINT32 FirstOne = 0u;
+            BOOLEAN FoundOne = FALSE;
+            g_M68kContext.PC += 2u;
+            if (Width == 0u) { Width = 32u; }
+            if (EaMode != 0u) {
+                (VOID)M68kComputeEA ((UINT16)(Opcode & 0x003Fu), &BaseEA, NULL);
+            }
+            if (BfOp == 7u) {
+                /* BFINS: insert low Width bits of D[DstReg] into bitfield. */
+                UINT32 Ins = g_M68kContext.D[DstReg];
+                if (Width < 32u) { Ins &= (1u << Width) - 1u; }
+                Val = Ins;
+                for (I = 0u; I < Width; I++) {
+                    UINT32 Bit = (Ins >> (Width - 1u - I)) & 1u;
+                    if (EaMode == 0u) {
+                        UINT32 Shift = 31u - (((UINT32)Offset + I) & 31u);
+                        UINT32 Mask = 1u << Shift;
+                        if (Bit) { g_M68kContext.D[EaReg] |= Mask; }
+                        else     { g_M68kContext.D[EaReg] &= ~Mask; }
+                    } else {
+                        INT32  B = Offset + (INT32)I;
+                        UINT32 ByteAddr = (UINT32)((INT32)BaseEA + (B >> 3));
+                        UINT8  Mask = (UINT8)(0x80u >> (B & 7));
+                        UINT8  ByteVal = M68kReadByte (ByteAddr);
+                        if (Bit) { ByteVal |= Mask; }
+                        else     { ByteVal &= (UINT8)~Mask; }
+                        M68kWriteByte (ByteAddr, ByteVal);
+                    }
+                }
+            } else {
+                for (I = 0u; I < Width; I++) {
+                    UINT32 Bit;
+                    if (EaMode == 0u) {
+                        UINT32 Shift = 31u - (((UINT32)Offset + I) & 31u);
+                        UINT32 Mask = 1u << Shift;
+                        Bit = (g_M68kContext.D[EaReg] >> Shift) & 1u;
+                        if (BfOp == 2u)      { g_M68kContext.D[EaReg] ^= Mask; }
+                        else if (BfOp == 4u) { g_M68kContext.D[EaReg] &= ~Mask; }
+                        else if (BfOp == 6u) { g_M68kContext.D[EaReg] |= Mask; }
+                    } else {
+                        INT32  B = Offset + (INT32)I;
+                        UINT32 ByteAddr = (UINT32)((INT32)BaseEA + (B >> 3));
+                        UINT8  Mask = (UINT8)(0x80u >> (B & 7));
+                        UINT8  ByteVal = M68kReadByte (ByteAddr);
+                        Bit = (ByteVal & Mask) ? 1u : 0u;
+                        if (BfOp == 2u)      { M68kWriteByte (ByteAddr, (UINT8)(ByteVal ^ Mask)); }
+                        else if (BfOp == 4u) { M68kWriteByte (ByteAddr, (UINT8)(ByteVal & (UINT8)~Mask)); }
+                        else if (BfOp == 6u) { M68kWriteByte (ByteAddr, (UINT8)(ByteVal | Mask)); }
+                    }
+                    if (Bit && !FoundOne) { FoundOne = TRUE; FirstOne = I; }
+                    Val = (Val << 1) | Bit;
+                }
+                if (BfOp == 1u) {
+                    g_M68kContext.D[DstReg] = Val;
+                } else if (BfOp == 3u) {
+                    UINT32 Sign = (Width < 32u) ? (1u << (Width - 1u)) : 0x80000000u;
+                    if (Width < 32u && (Val & Sign) != 0u) {
+                        Val |= ~((1u << Width) - 1u);
+                    }
+                    g_M68kContext.D[DstReg] = Val;
+                } else if (BfOp == 5u) {
+                    g_M68kContext.D[DstReg] = (UINT32)(Offset + (INT32)(FoundOne ? FirstOne : Width));
+                }
+            }
+            g_M68kContext.SR &= (UINT16)~(M68K_CCR_N | M68K_CCR_Z | M68K_CCR_V | M68K_CCR_C);
+            if (Val == 0u) {
+                g_M68kContext.SR |= M68K_CCR_Z;
+            }
+            if ((Val & ((Width == 32u) ? 0x80000000u : (1u << (Width - 1u)))) != 0u) {
+                g_M68kContext.SR |= M68K_CCR_N;
+            }
+            break;
+        }
         // Shift/Rotate
         M68kExecuteShift (Opcode);
         break;
@@ -4994,6 +5399,87 @@ M68kExecuteBlock (
         g_LastPcRing[g_LastPcIdx] = PcNow;
         g_LastOpRing[g_LastPcIdx] = M68kReadWord (PcNow);
         g_LastPcIdx = (g_LastPcIdx + 1) % 256;
+        if (g_C15TrapSeeded != 0u && g_C15WfLog < 24u) {
+            UINT32 Low = PcNow & 0x00FFFFFFu;
+            if ((PcNow >= 0x40800000u && PcNow < 0x40C00000u) || PcNow >= 0xFFC00000u) {
+                UINT32 RomOff = PcNow & 0x003FFFFFu;
+                (VOID)Low;
+                if (RomOff == 0x070704u && g_C15GmdLog < 12u) {
+                    UINT32 A0 = g_M68kContext.A[0];
+                    UINT32 Br = M68kReadLong (g_M68kContext.A[6] + 8u);
+                    g_C15GmdLog++;
+                    Print (L"C15GMD[%u] devlist=%08x gd=%08x flags=%04x gdRect=(%d,%d,%d,%d) br=%08x (%d,%d,%d,%d) pSz=%u\n",
+                           g_C15GmdLog - 1u, M68kReadLong (0x08A8u), A0,
+                           (UINT32)M68kReadWord (A0 + 0x14u),
+                           (INT32)(INT16)M68kReadWord (A0 + 0x22u),
+                           (INT32)(INT16)M68kReadWord (A0 + 0x24u),
+                           (INT32)(INT16)M68kReadWord (A0 + 0x26u),
+                           (INT32)(INT16)M68kReadWord (A0 + 0x28u),
+                           Br,
+                           (INT32)(INT16)M68kReadWord (Br + 0u),
+                           (INT32)(INT16)M68kReadWord (Br + 2u),
+                           (INT32)(INT16)M68kReadWord (Br + 4u),
+                           (INT32)(INT16)M68kReadWord (Br + 6u),
+                           (UINT32)M68kReadWord (M68kReadLong (M68kReadLong (A0 + 0x16u)) + 0x20u));
+                }
+                if (RomOff == 0x07071Eu && g_C15GmdLog < 16u) {
+                    UINT32 Sp = M68kGetStackPointer ();
+                    g_C15GmdLog++;
+                    Print (L"C15GMD_SR[%u] res=%02x resW=%04x next=%08x\n",
+                           g_C15GmdLog - 1u,
+                           (UINT32)M68kReadByte (Sp),
+                           (UINT32)M68kReadWord (Sp),
+                           M68kReadLong (g_M68kContext.A[0] + 0x1Eu));
+                }
+                if (RomOff == 0x058DB6u || RomOff == 0x058DC8u ||
+                    RomOff == 0x058DD0u || RomOff == 0x058DD8u ||
+                    RomOff == 0x058DF4u) {
+                    UINT32 A6 = g_M68kContext.A[6];
+                    g_C15WfLog++;
+                    Print (L"C15WF[%u] pc=%08x sp=%08x a0=%08x a1=%08x a6=%08x d2=%08x [a6]=%08x [a6+4]=%08x\n",
+                           g_C15WfLog - 1u, PcNow, M68kGetStackPointer (),
+                           g_M68kContext.A[0], g_M68kContext.A[1], A6,
+                           g_M68kContext.D[2],
+                           M68kReadLong (A6), M68kReadLong (A6 + 4u));
+                    if (RomOff == 0x058DD0u) {
+                        UINTN K;
+                        Print (L"C15WFRING");
+                        for (K = 24; K >= 1; K--) {
+                            UINTN Idx = (g_LastPcIdx + 256 - K) % 256;
+                            Print (L" %08x/%04x", g_LastPcRing[Idx], g_LastOpRing[Idx]);
+                        }
+                        Print (L"\nC15WF2_DONE\n");
+                    }
+                }
+            }
+        }
+        if (g_C15TrapSeeded != 0u && PcNow == 0xFFC8086Eu) {
+            g_C15OvalCnt++;
+            if (g_C15OvalCnt == 1u || g_C15OvalCnt == 2u || g_C15OvalCnt == 10000u) {
+                Print (L"C15OVAL[%u] d0=%08x d1=%08x d2=%08x d3=%08x d4=%08x d5=%08x d6=%08x d7=%08x "
+                       L"a0=%08x a1=%08x a2=%08x sr=%04x\n",
+                       g_C15OvalCnt,
+                       g_M68kContext.D[0], g_M68kContext.D[1], g_M68kContext.D[2], g_M68kContext.D[3],
+                       g_M68kContext.D[4], g_M68kContext.D[5], g_M68kContext.D[6], g_M68kContext.D[7],
+                       g_M68kContext.A[0], g_M68kContext.A[1], g_M68kContext.A[2],
+                       (UINT32)g_M68kContext.SR);
+            }
+        }
+        if (g_C15TrapSeeded != 0u &&
+            (PcNow == 0x4080000Cu || PcNow == 0x40800010u ||
+             PcNow == 0x408000B6u || PcNow == 0x408000C6u)) {
+            UINTN K;
+            Print (L"C15RST pc=%08x sp=%08x ret=%08x a0=%08x a1=%08x a2=%08x a6=%08x d0=%08x d1=%08x\n",
+                   PcNow, M68kGetStackPointer (), M68kReadLong (M68kGetStackPointer ()),
+                   g_M68kContext.A[0], g_M68kContext.A[1], g_M68kContext.A[2],
+                   g_M68kContext.A[6], g_M68kContext.D[0], g_M68kContext.D[1]);
+            Print (L"C15RSTRING");
+            for (K = 32; K >= 1; K--) {
+                UINTN Idx = (g_LastPcIdx + 256 - K) % 256;
+                Print (L" %08x/%04x", g_LastPcRing[Idx], g_LastOpRing[Idx]);
+            }
+            Print (L"\nC15RST_DONE\n");
+        }
         if (PcNow == 0x4080AFD6u) {
             g_LoopProbe++;
             if (g_LoopProbe == 12u || g_LoopProbe == 24u) {

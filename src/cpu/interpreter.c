@@ -824,6 +824,13 @@ static PPC_CPU_READ_MEMORY g_ReadByte;
 static UINT32 g_PrimePutsReset = 0;
 static UINT32 g_C4ScreenInstalled = 0;
 static UINT32 g_C4FramebufferWrites = 0;
+static UINT32 g_C15MbarWLog = 0;
+static UINT32 g_C15Fb68Log = 0;
+static UINT32 g_C15Fb68Count = 0;
+static UINT32 g_C15OddSpLog = 0;
+static UINT32 g_C15OddA6Log = 0;
+static UINT32 g_C15LowPcLog = 0;
+static UINT32 g_C15Ed5cLog = 0;
 static UINT32 g_C4BlitPrinted = 0;
 static UINT32 g_C4StoreRuns = 0;
 static UINT32 g_C5AllowC4Stub = 0;
@@ -870,6 +877,14 @@ static CHAR8  g_C15WatchName[C15_WATCH_MAX][24];
 static UINT32 g_C15DrawLogN = 0;
 static UINT32 g_C15UpdQueued = 0;
 static UINT32 g_C15NewMenuN = 0;
+static UINT32 g_C15NmTraceLeft = 0;
+static UINT32 g_C15NmTraceDone = 0;
+static UINT32 g_C15NmTraceN = 0;
+UINT32 g_C15TrapSeeded = 0;
+static UINT32 g_C15WildMask = 0;
+static UINT32 g_C15M68MemLog = 0;
+static UINT32 g_C15M68ResLog = 0;
+static UINT32 g_C15PbWaitN = 0;
 static UINT32 g_C15B578N = 0;
 static UINT32 g_C15Bb00N = 0;
 static UINT32 g_C15R31DeadN = 0;
@@ -912,12 +927,21 @@ PpcMmuWriteByte (
         }
     }
     if (g_C4ScreenInstalled != 0u &&
-        Ea >= 0x18000000u && Ea < 0x18800000u &&
-        g_C4FramebufferWrites < 8u) {
+        (Ea == 0x00000BAAu || Ea == 0x00000BABu) &&
+        g_C15MbarWLog < 16u) {
+        g_C15MbarWLog++;
+        Print(L"  C15MBARW[%u] src=ppc [%08x]=%02x pc=%08x lr=%08x\n",
+              g_C15MbarWLog - 1u, Ea, Value, g_PpcContext.Pc,
+              g_PpcContext.Lr & 0xFFFFFFFFu);
+    }
+    if (g_C4ScreenInstalled != 0u &&
+        Ea >= 0x18000000u && Ea < 0x18800000u) {
         g_C4FramebufferWrites++;
-        Print(L"  FBWRITE[%u] [%08x]=%02x pc=%08x\n",
-              (UINTN)g_C4FramebufferWrites - 1, (UINTN)Ea, (UINTN)Value,
-              (UINTN)g_PpcContext.Pc);
+        if (g_C4FramebufferWrites <= 8u) {
+            Print(L"  FBWRITE[%u] [%08x]=%02x pc=%08x\n",
+                  (UINTN)g_C4FramebufferWrites - 1, (UINTN)Ea, (UINTN)Value,
+                  (UINTN)g_PpcContext.Pc);
+        }
     }
     if ((g_PpcContext.Msr & PPC_MSR_DR) != 0 &&
         PpcTranslateEffective(Ea, FALSE, &Pa)) {
@@ -1155,6 +1179,24 @@ PpcWriteGuestByte (
             SysGlobWrites++;
             Print(L"  SYSG-W [%08x]<-%02x r1=%08x pc=%08x\n",
                   Address, Value, g_PpcContext.Gpr[1], g_PpcContext.Pc);
+        }
+    }
+    if (g_C4ScreenInstalled != 0u &&
+        (Address == 0x00000BAAu || Address == 0x00000BABu) &&
+        g_C15MbarWLog < 16u) {
+        g_C15MbarWLog++;
+        Print(L"  C15MBARW[%u] src=68k [%08x]=%02x ppcpc=%08x 68kpc=%08x lr=%08x\n",
+              g_C15MbarWLog - 1u, Address, Value, g_PpcContext.Pc,
+              g_M68kContext.PC, g_PpcContext.Lr & 0xFFFFFFFFu);
+    }
+    if (g_C4ScreenInstalled != 0u &&
+        Address >= 0x18000000u && Address < 0x18800000u) {
+        g_C15Fb68Count++;
+        if (g_C15Fb68Log < 16u) {
+            g_C15Fb68Log++;
+            Print(L"  C15FB68[%u] [%08x]=%02x ppcpc=%08x 68kpc=%08x\n",
+                  g_C15Fb68Log - 1u, Address, Value, g_PpcContext.Pc,
+                  g_M68kContext.PC);
         }
     }
     g_WriteByte(Address, Value);
@@ -7015,8 +7057,15 @@ g_DrA207Land = 0;
                 UINT32 Target = g_PpcContext.Ctr;
                 extern UINT32 g_LastCupSavedLr;
                 if ((Target == 0 || Target < 0x40800000 || Target >= 0x50C00000) && g_LastCupSavedLr >= 0x40800000 && g_LastCupSavedLr < 0x50C00000) {
-                    Target = g_LastCupSavedLr;
-                    g_PpcContext.Ctr = g_LastCupSavedLr;
+                    if (g_C15TrapSeeded != 0u && CurrentAddress == 0x4091ED5Cu &&
+                        g_LastCupSavedLr == 0x40906960u &&
+                        (g_PpcContext.Lr & 0xFFFFFFFFu) == 0x40906970u) {
+                        Target = 0x40906970u;
+                        g_PpcContext.Gpr[3] = 0u;
+                    } else {
+                        Target = g_LastCupSavedLr;
+                        g_PpcContext.Ctr = g_LastCupSavedLr;
+                    }
                 }
                 if (CurrentAddress == 0x4091ED30 || CurrentAddress == 0x4091ED48) {
                     if (g_LastCupSavedLr >= 0x40800000 && g_LastCupSavedLr < 0x50C00000) {
@@ -7824,6 +7873,131 @@ NatMemNewHandle (
     return Mp;
 }
 
+static UINT8 NatMemRead8 (IN UINT32 A);
+static VOID  NatMemWrite8 (IN UINT32 A, IN UINT8 V);
+
+/* H-C521: serve core classic Mac OS Memory Manager OS traps (0xA000..0xA7FF)
+   directly from the NatMem heap when g_C15TrapSeeded != 0 so real ROM 68K
+   Toolbox routines (NewMenu, NewRgn, InitMenus, etc.) allocate valid handles
+   matching PPC InterfaceLib!GetHandleSize/HLock/DisposeHandle. */
+BOOLEAN
+NatMemHostOsTrap (
+    IN     UINT16 Opcode,
+    IN OUT UINT32 *D0,
+    IN OUT UINT32 *A0,
+    OUT    UINT16 *MemErrOut
+    )
+{
+    UINT8  TrapId;
+    UINT32 Err = 0u;
+    UINT32 ResD0 = 0u;
+    UINT32 OutA0 = *A0;
+    BOOLEAN Clear;
+    BOOLEAN SetD0ToSize = FALSE;
+
+    if ((Opcode & 0xF800u) != 0xA000u) {
+        return FALSE;
+    }
+    TrapId = (UINT8)(Opcode & 0x00FFu);
+    Clear  = (BOOLEAN)((Opcode & 0x0200u) != 0u);
+
+    switch (TrapId) {
+    case 0x22u: { /* _NewHandle / _NewHandleClear / Sys / SysClear */
+        UINT32 Sz = *D0;
+        UINT32 H  = (Sz <= 0x00200000u) ? NatMemNewHandle (Sz, Clear) : 0u;
+        OutA0 = H;
+        Err = (H != 0u) ? 0u : 0xFF94u; /* memFullErr = -108 */
+        ResD0 = (H != 0u) ? 0u : 0xFFFFFF94u;
+        break;
+    }
+    case 0x1Eu: { /* _NewPtr / _NewPtrClear / Sys / SysClear */
+        UINT32 Sz = *D0;
+        UINT32 P  = (Sz <= 0x00200000u) ? NatMemNewBlock (Sz, Clear) : 0u;
+        OutA0 = P;
+        Err = (P != 0u) ? 0u : 0xFF94u;
+        ResD0 = (P != 0u) ? 0u : 0xFFFFFF94u;
+        break;
+    }
+    case 0x23u: /* _DisposeHandle */
+    case 0x1Fu: /* _DisposePtr */
+    case 0x29u: /* _HLock */
+    case 0x2Au: /* _HUnlock */
+    case 0x49u: /* _HPurge */
+    case 0x4Au: /* _HNoPurge */
+    case 0x64u: /* _MoveHHi */
+    case 0x69u: /* _HGetState */
+    case 0x6Au: /* _HSetState */
+        Err = 0u;
+        ResD0 = 0u;
+        break;
+    case 0x24u: { /* _SetHandleSize */
+        UINT32 H = *A0;
+        UINT32 NewSz = *D0;
+        if (H != 0u && H >= NAT_MEM_BLOCK_ADDR && H < NAT_MEM_BLOCK_END &&
+            NewSz <= 0x00200000u) {
+            UINT32 Data = CpuRead32 (H);
+            UINT32 OldSz = (Data >= NAT_MEM_HEAP_ADDR + 4u && Data < NAT_MEM_HEAP_END)
+                           ? CpuRead32 (Data - 4u) : 0u;
+            if (NewSz > OldSz || Data < NAT_MEM_HEAP_ADDR + 4u || Data >= NAT_MEM_HEAP_END) {
+                UINT32 NewData = NatMemNewBlock (NewSz, TRUE);
+                if (NewData != 0u) {
+                    UINT32 K;
+                    for (K = 0u; K < OldSz && K < NewSz; K++) {
+                        NatMemWrite8 (NewData + K, NatMemRead8 (Data + K));
+                    }
+                    CpuWrite32 (H, NewData);
+                } else {
+                    Err = 0xFF94u;
+                    ResD0 = 0xFFFFFF94u;
+                }
+            } else {
+                CpuWrite32 (Data - 4u, NewSz);
+            }
+        }
+        break;
+    }
+    case 0x25u: { /* _GetHandleSize */
+        UINT32 H = *A0;
+        UINT32 Data = 0u;
+        UINT32 Sz = 0u;
+        if (H != 0u && H >= NAT_MEM_BLOCK_ADDR && H < NAT_MEM_BLOCK_END) {
+            Data = CpuRead32 (H);
+            if (Data >= NAT_MEM_HEAP_ADDR + 4u && Data < NAT_MEM_HEAP_END) {
+                Sz = CpuRead32 (Data - 4u);
+            }
+        }
+        ResD0 = Sz;
+        Err = 0u;
+        SetD0ToSize = TRUE;
+        break;
+    }
+    case 0x21u: { /* _GetPtrSize */
+        UINT32 P = *A0;
+        UINT32 Sz = 0u;
+        if (P >= NAT_MEM_HEAP_ADDR + 4u && P < NAT_MEM_HEAP_END) {
+            Sz = CpuRead32 (P - 4u);
+        }
+        ResD0 = Sz;
+        Err = 0u;
+        SetD0ToSize = TRUE;
+        break;
+    }
+    default:
+        return FALSE;
+    }
+
+    if (g_C15M68MemLog < 16u) {
+        g_C15M68MemLog++;
+        Print (L"C15M68MEM[%u] op=0x%04x in_d0=0x%08x in_a0=0x%08x -> d0=0x%08x a0=0x%08x\n",
+               g_C15M68MemLog - 1u, (UINT32)Opcode, *D0, *A0, ResD0, OutA0);
+    }
+    (VOID)SetD0ToSize;
+    *D0 = ResD0;
+    *A0 = OutA0;
+    *MemErrOut = (UINT16)Err;
+    return TRUE;
+}
+
 static VOID
 NatMemInit (
     VOID
@@ -8147,9 +8321,182 @@ NatQdInstallScreen (
     CpuWrite32 (0x000008A4u, 0x0000BD80u);               /* MainDevice */
     CpuWrite32 (0x000008A8u, 0x0000BD80u);               /* DeviceList */
     CpuWrite32 (0x00000CC8u, 0x0000BD80u);               /* TheGDevice */
+    CpuWrite16 (0x00000BAAu, 20u);                       /* MBarHeight (classic 20px menu bar) */
+}
+
+/* H-C514: mirror real ROM ToolTrapTable (0x40800000 + *(0x40800022)) into
+   empty slots of low-RAM 0x0E00..0x1DFF so InterfaceLib thunks dispatch real
+   ROM 68K Toolbox traps via CallUniversalProc -> NatCupRun68k while keeping
+   already-installed slots (e.g. 0x0F80 _WaitNextEvent) intact. */
+static VOID
+C15SeedToolTraps (
+    VOID
+    )
+{
+    UINT32 Off = CpuRead32 (0x40800022u);
+    UINT32 RomTbl = 0x40800000u + Off;
+    UINT32 Seeded = 0u;
+    UINT32 OsSeeded = 0u;
+    UINT32 Idx;
+    if (g_C15TrapSeeded != 0u) { return; }
+    g_C15TrapSeeded = 1u;
+    if (Off == 0u || Off >= 0x400000u) {
+        Print(L"C15TSEED[0] bad_off=0x%08x\n", Off);
+        return;
+    }
+    /* H-C519: also mirror ROM OSTrapTable (0x400 entries past ToolTrapTable)
+       into empty slots of 0x0400..0x07FF so ROM trampolines like 0x069C
+       (Resource Manager exit -> 0x408661EA) dispatch cleanly. */
+    for (Idx = 0u; Idx < 0x100u; Idx++) {
+        UINT32 Slot = 0x00000400u + Idx * 4u;
+        UINT32 H = CpuRead32 (RomTbl + (0x400u + Idx) * 4u);
+        if (CpuRead32 (Slot) != 0u) { continue; }
+        if (H == 0u) { continue; }
+        if (H < 0x400000u) { H += 0x40800000u; }
+        if (H >= 0x40800000u && H < 0x40C00000u) {
+            CpuWrite32 (Slot, H);
+            OsSeeded++;
+        }
+    }
+    for (Idx = 0u; Idx < 0x400u; Idx++) {
+        UINT32 Slot = 0x00000E00u + Idx * 4u;
+        UINT32 H = CpuRead32 (RomTbl + Idx * 4u);
+        if (CpuRead32 (Slot) != 0u) { continue; }
+        if (H == 0u) { continue; }
+        if (H < 0x400000u) { H += 0x40800000u; }
+        if (H >= 0x40800000u && H < 0x40C00000u) {
+            CpuWrite32 (Slot, H);
+            Seeded++;
+        }
+    }
+    /* H-C528: scan ROM 0x40800000..0x40810000 for all 19 manager jump-table
+       initializers (`lea d16(pc),a0; move.l a0,$20xx.w; rts` = 41FA xxxx
+       21C8 20yy 4E75) so all 1,069 ROM full-format trampolines (QDExtensions
+       0x2054, MenuMgr 0x2044, WindowMgr 0x2084, etc.) jump to real ROM code
+       instead of stale NanoKernel ASCII in low RAM. */
+    {
+        UINT32 Pos;
+        UINT32 JtSeeded = 0u;
+        for (Pos = 0x40800000u; Pos < 0x40810000u; Pos += 2u) {
+            if (NatMemRead16 (Pos) == 0x41FAu &&
+                NatMemRead16 (Pos + 4u) == 0x21C8u &&
+                NatMemRead16 (Pos + 8u) == 0x4E75u) {
+                UINT16 Slot = NatMemRead16 (Pos + 6u);
+                if (Slot >= 0x2010u && Slot <= 0x20FFu) {
+                    INT16 Disp = (INT16)NatMemRead16 (Pos + 2u);
+                    UINT32 TblVa = (UINT32)((INT32)(Pos + 2u) + (INT32)Disp);
+                    if (TblVa >= 0x40800000u && TblVa < 0x40C00000u) {
+                        CpuWrite32 ((UINT32)Slot, TblVa);
+                        JtSeeded++;
+                    }
+                }
+            }
+        }
+        Print (L"C15TSEED[1] jtables=%u [2044]=0x%08x [2054]=0x%08x [2084]=0x%08x\n",
+               JtSeeded, CpuRead32 (0x00002044u),
+               CpuRead32 (0x00002054u), CpuRead32 (0x00002084u));
+    }
+    /* H-C557/H-C558: ensure ExpandMem (*(0x02B6)) is non-NULL and carries
+       emSize=0x034A (copied by ROM 0x4084E696 _BlockMoveData when upgrading
+       emVersion to 0x016B) plus *(em + 0x1AE) = 0x4000 (H-C496) and the OS 9.2.2
+       System 'ok' flag *(em + 0x268) = 0x6F6B (ISO 0x00EB2380) so MBDF -32767
+       computes real MBarHeight from _GetFontInfo() instead of zeroing it. */
+    {
+        UINT32 Em = CpuRead32 (0x000002B6u);
+        if (Em == 0u) {
+            Em = NatMemNewBlock (0x400u, TRUE);
+            if (Em != 0u) {
+                CpuWrite32 (0x000002B6u, Em);
+                CpuWrite32 (Em + 0x002u, 0x0000034Au);
+                CpuWrite32 (Em + 0x1AEu, 0x00004000u);
+                CpuWrite16 (Em + 0x268u, 0x6F6Bu);
+            }
+        }
+    }
+    /* H-C561: seed FSFCBLen (*(0x03F6) = 94, Classic Mac OS HFS FCB entry
+       size) when zero so FileMgr CheckRefNum (0x408248D2 `divu.w $03F6.w,d2`)
+       returns rfNumErr (-51) instead of taking divide-by-zero vector 5. */
+    if (CpuRead16 (0x000003F6u) == 0u) {
+        CpuWrite16 (0x000003F6u, 94u);
+    }
+    /* H-C567: seed WidthListHand (*(0x0D32)) with a 20-byte zeroed handle when
+       NULL so FontMgr 0x408A6E94..0x408A6EE0 computes 20/20-1 = 0 (one empty
+       entry) instead of underflowing 0/20-1 = 0xFFFF. */
+    if (CpuRead32 (0x00000D32u) == 0u) {
+        UINT32 Wlh = NatMemNewHandle (20u, TRUE);
+        if (Wlh != 0u) {
+            CpuWrite32 (0x00000D32u, Wlh);
+        }
+    }
+    Print(L"C15TSEED[0] tbl=0x%08x seeded=%u os=%u [069C]=0x%08x NewMenu=0x%08x InitGraf=0x%08x "
+          L"InitWin=0x%08x InitMenus=0x%08x DrawMBar=0x%08x ShowWin=0x%08x WNE=0x%08x "
+          L"mbarH=%u gdNext=0x%08x qderr=0x%04x em=0x%08x fsfcb=%u\n",
+          RomTbl, Seeded, OsSeeded, CpuRead32 (0x0000069Cu),
+          CpuRead32 (0x000012C4u), CpuRead32 (0x00000FB8u),
+          CpuRead32 (0x00001248u), CpuRead32 (0x000012C0u),
+          CpuRead32 (0x000012DCu), CpuRead32 (0x00001254u),
+          CpuRead32 (0x00000F80u),
+          (UINT32)CpuRead16 (0x00000BAAu),
+          CpuRead32 (0x0000BD1Eu),
+          (UINT32)CpuRead16 (0x00000D6Eu),
+          CpuRead32 (0x000002B6u),
+          (UINT32)CpuRead16 (0x000003F6u));
 }
 
 static UINT32 NatResErrVal = 0;
+
+/* H-C535: serve 68K _GetResource (0xA9A0) and _Get1Resource (0xA81F) from the
+   staged System/Finder resource forks when g_C15TrapSeeded != 0 so real ROM
+   InitMenus/MenuMgr/WindowMgr receive real 'MBDF'/'MDEF'/'WDEF'/'CURS'/'FOND'
+   handles instead of failing with dsMBarNFnd (85). */
+UINT32
+NatMemHostGetResource (
+    IN  UINT32  Type,
+    IN  INT16   Id,
+    OUT UINT16 *ResErrOut
+    )
+{
+    PPC_RESOURCE Rsc;
+    BOOLEAN HitSys = FALSE;
+    BOOLEAN HitFinder = FALSE;
+    BOOLEAN Hit = PpcResForkGetLogged (Type, Id, &Rsc, &HitSys, &HitFinder);
+    UINT32 Hnd = 0u;
+    UINT16 Err = 0xFF40u; /* resNotFound = -192 */
+
+    NatResC14Log ("68KGetRes", Type, Id, Hit, HitSys, HitFinder);
+    if (Hit) {
+        Hnd = NatMemNewHandle (Rsc.Size ? Rsc.Size : 1u, FALSE);
+        if (Hnd == 0u) {
+            Err = 0xFF94u; /* memFullErr = -108 */
+            NatResErrVal = 0xFFFFFF94u;
+        } else {
+            UINT32 Data = NatMemRead32 (Hnd);
+            UINT32 I;
+            for (I = 0u; I < Rsc.Size; I++) {
+                NatMemWrite8 (Data + I, Rsc.Data[I]);
+            }
+            Err = 0u;
+            NatResErrVal = 0u;
+        }
+    } else {
+        NatResErrVal = 0xFFFFFF40u;
+    }
+    if (g_C15M68ResLog < 32u) {
+        CHAR8 T[5];
+        T[0] = (CHAR8)((Type >> 24) & 0xFFu);
+        T[1] = (CHAR8)((Type >> 16) & 0xFFu);
+        T[2] = (CHAR8)((Type >>  8) & 0xFFu);
+        T[3] = (CHAR8)( Type        & 0xFFu);
+        T[4] = '\0';
+        g_C15M68ResLog++;
+        Print (L"C15M68RES[%u] type='%a' id=%d hit=%u src=%a sz=%u h=0x%08x\n",
+               g_C15M68ResLog - 1u, T, (INT32)Id, Hit ? 1u : 0u,
+               Hit ? (HitSys ? "sys" : (HitFinder ? "fdr" : "oth")) : "miss",
+               Hit ? Rsc.Size : 0u, Hnd);
+    }
+    *ResErrOut = Err;
+    return Hnd;
+}
 static UINT32 g_MenuDrawLog = 0;
 
 static UINT32
@@ -8242,6 +8589,66 @@ NatCupRun68k (
     UINT32 I;
     const CHAR16 *Outcome = NULL;
     BOOLEAN RunOk = FALSE;
+    UINT32 PascalResSp = 0u;
+    UINT32 PascalResCode = 0u;
+    BOOLEAN IsD0Disp = (BOOLEAN)(g_C15TrapSeeded != 0u &&
+                                 (ProcInfo & 0x0Fu) == 8u);
+    BOOLEAN IsPascal = (BOOLEAN)(g_C15TrapSeeded != 0u &&
+                                 ((ProcInfo & 0x0Fu) == 0u || IsD0Disp));
+
+    /* H-C534: direct CallUniversalProc calls to ROM OS MemMgr glue
+       (0x408336F0..0x40833840, kRegisterBased) bypass m68k case 0xA: and
+       fail with memAZErr (-113) against the host-format NatMemZone. Route
+       supported 0xA000..0xA7FF MemMgr traps through NatMemHostOsTrap(). */
+    if (g_C15TrapSeeded != 0u &&
+        (ProcInfo & 0x0Fu) == 2u &&
+        CodePtr >= 0x408336F0u && CodePtr <= 0x40833840u) {
+        UINT32 TrapWord = g_PpcContext.Gpr[5u] & 0xFFFFFFFFu;
+        if ((TrapWord & 0xF800u) == 0xA000u) {
+            UINT32 DRegs[4] = { 0u, 0u, 0u, 0u };
+            UINT32 ARegs[4] = { 0u, 0u, 0u, 0u };
+            UINT32 D0Val, A0Val;
+            UINT16 MemErr = 0u;
+            for (I = 0u; I < 4u; I++) {
+                UINT32 P = (ProcInfo >> (11u + I * 5u)) & 0x1Fu;
+                UINT32 Reg, Sz, Val;
+                if (P == 0u) { break; }
+                Reg = (P >> 2) & 7u;
+                Sz = P & 3u;
+                Val = g_PpcContext.Gpr[5u + I] & 0xFFFFFFFFu;
+                if (Sz == 1u) { Val &= 0xFFu; }
+                else if (Sz == 2u) { Val &= 0xFFFFu; }
+                if (Reg < 4u) { DRegs[Reg] = Val; }
+                else if (Reg < 8u) { ARegs[Reg - 4u] = Val; }
+            }
+            D0Val = DRegs[0];
+            A0Val = ARegs[0];
+            if (NatMemHostOsTrap ((UINT16)(TrapWord & 0xFFFFu),
+                                  &D0Val, &A0Val, &MemErr)) {
+                UINT32 ResReg = (ProcInfo >> 6) & 0x1Fu;
+                UINT32 ResSz  = (ProcInfo >> 4) & 3u;
+                UINT32 RetVal = D0Val;
+                CpuWrite16 (0x0220u, MemErr);
+                if (ResReg == 4u) { RetVal = A0Val; }
+                else if (ResReg >= 1u && ResReg < 4u) { RetVal = DRegs[ResReg]; }
+                else if (ResReg >= 5u && ResReg < 8u) { RetVal = ARegs[ResReg - 4u]; }
+                if (ResSz == 1u) { RetVal &= 0xFFu; }
+                else if (ResSz == 2u) { RetVal &= 0xFFFFu; }
+                g_Cup68kCallsTotal++;
+                if (g_Cup68kCallsTotal <= 150u) {
+                    Print (L"  CUP68K#%u ptr=0x%08x info=%08x hostmem op=0x%04x "
+                           L"r6=0x%08x -> ret=0x%08x memerr=0x%04x\n",
+                           g_Cup68kCallsTotal, CodePtr, ProcInfo,
+                           TrapWord & 0xFFFFu,
+                           g_PpcContext.Gpr[6u] & 0xFFFFFFFFu,
+                           RetVal, (UINT32)MemErr);
+                }
+                g_PpcContext.Lr = SavedPpcLr;
+                g_PpcContext.Ctr = SavedPpcCtr;
+                return RetVal;
+            }
+        }
+    }
 
     g_M68kInNatCupRun = TRUE;
 
@@ -8276,9 +8683,47 @@ NatCupRun68k (
        uses the PowerPC MixedMode convention CallUniversalProc(proc, info,
        ...args): r3 = the routine pointer, r4 = ProcInfo, and the real
        arguments begin at r5, so the stack base is r5 (not r3). */
-    for (I = 8u; I >= 1u; I--) {
-        Sp -= 4u;
-        M68kWriteLong (Sp, g_PpcContext.Gpr[4u + I] & 0xFFFFFFFFu);
+    /* H-C517: marshal kPascalStackBased ProcInfo calls faithfully (reserve
+       the caller's result slot, push 1/2/4-byte params left-to-right from
+       r5.., and read the result slot back on RunOk). Non-Pascal / pre-Finder
+       calls keep the legacy 8-long layout so working boot/dispatched traps
+       stay untouched. */
+    if (IsPascal) {
+        UINT32 ResCode = (ProcInfo >> 4) & 3u;
+        PascalResCode = ResCode;
+        if (ResCode == 3u) {
+            Sp -= 4u;
+            PascalResSp = Sp;
+            M68kWriteLong (Sp, 0u);
+        } else if (ResCode == 1u || ResCode == 2u) {
+            Sp -= 2u;
+            PascalResSp = Sp;
+            M68kWriteWord (Sp, 0u);
+        }
+        UINT32 ParamShift = IsD0Disp ? 8u : 6u;
+        UINT32 ParamBase  = IsD0Disp ? 6u : 5u;
+        UINT32 MaxParams  = IsD0Disp ? 7u : 8u;
+        for (I = 0u; I < MaxParams; I++) {
+            UINT32 Sz = (ProcInfo >> (ParamShift + I * 2u)) & 3u;
+            UINT32 Arg = g_PpcContext.Gpr[ParamBase + I] & 0xFFFFFFFFu;
+            if (Sz == 0u) {
+                break;
+            } else if (Sz == 1u) {
+                Sp -= 2u;
+                M68kWriteWord (Sp, (UINT16)((Arg & 0xFFu) << 8));
+            } else if (Sz == 2u) {
+                Sp -= 2u;
+                M68kWriteWord (Sp, (UINT16)(Arg & 0xFFFFu));
+            } else {
+                Sp -= 4u;
+                M68kWriteLong (Sp, Arg);
+            }
+        }
+    } else {
+        for (I = 8u; I >= 1u; I--) {
+            Sp -= 4u;
+            M68kWriteLong (Sp, g_PpcContext.Gpr[4u + I] & 0xFFFFFFFFu);
+        }
     }
     /* Sentinel return address: STOP #0x2700 parks the engine in
        supervisor mode (Stopped=TRUE) when the routine returns via rts. */
@@ -8302,6 +8747,36 @@ NatCupRun68k (
     g_M68kContext.A[4] = 0u;
     g_M68kContext.A[5] = 0u;
     g_M68kContext.A[6] = 0u;
+    if (IsD0Disp) {
+        UINT32 SelSz = (ProcInfo >> 6) & 3u;
+        UINT32 Sel = g_PpcContext.Gpr[5u] & 0xFFFFFFFFu;
+        if (SelSz == 1u) { Sel &= 0xFFu; }
+        else if (SelSz == 2u) { Sel &= 0xFFFFu; }
+        g_M68kContext.D[0] = Sel;
+    }
+    /* H-C520: marshal kRegisterBased (Conv == 2) ProcInfo register params
+       after C15SeedToolTraps (bits 11+k*5: 3-bit reg D0..D3/A0..A3, 2-bit
+       size 1/2/4B) so OS traps like _HLock/_HGetState/0x40849390 receive
+       their real A0/A1/D0/D1 arguments instead of NULL/0. */
+    if (g_C15TrapSeeded != 0u && (ProcInfo & 0x0Fu) == 2u) {
+        for (I = 0u; I < 4u; I++) {
+            UINT32 P = (ProcInfo >> (11u + I * 5u)) & 0x1Fu;
+            UINT32 Reg;
+            UINT32 Sz;
+            UINT32 Val;
+            if (P == 0u) { break; }
+            Reg = (P >> 2) & 7u;
+            Sz = P & 3u;
+            Val = g_PpcContext.Gpr[5u + I] & 0xFFFFFFFFu;
+            if (Sz == 1u) { Val &= 0xFFu; }
+            else if (Sz == 2u) { Val &= 0xFFFFu; }
+            if (Reg < 4u) {
+                g_M68kContext.D[Reg] = Val;
+            } else {
+                g_M68kContext.A[Reg - 4u] = Val;
+            }
+        }
+    }
     /* A user stack, not zero: a routine that drops to user mode (RTE or
        move-to-SR clearing S) with A7=0 wraps its first push to
        0xFFFFFFFC and smashes the top of the 0xFFC00000 ROM alias --
@@ -8329,7 +8804,119 @@ NatCupRun68k (
                g_PpcContext.Gpr[7] & 0xFFFFFFFFu, Sp);
     }
 
+    UINT16 QdErrBefore = M68kReadWord (0x0D6Eu);
+    BOOLEAN TraceWild = (BOOLEAN)(g_C15TrapSeeded != 0u &&
+        ((CodePtr == 0x40858D20u && (g_C15WildMask & 1u) == 0u) ||
+         (CodePtr == 0x4085AE60u && (g_C15WildMask & 2u) == 0u) ||
+         (CodePtr == 0x4085B300u && (g_C15WildMask & 4u) == 0u)));
+    UINT32 WildPc[64];
+    UINT16 WildOp[64];
+    UINT32 WildSp[64];
+    UINT32 WildIdx = 0u;
+    UINT32 WildCnt = 0u;
+    BOOLEAN SpinSnapped = FALSE;
+    BOOLEAN BlitLogged = FALSE;
+    if (g_C15TrapSeeded != 0u && (g_C15WildMask & 8u) == 0u) {
+        g_C15WildMask |= 8u;
+        Print (L"C15HEAP68K TheZone=0x%08x SysZone=0x%08x ApplZone=0x%08x "
+               L"MemTop=0x%08x ScrnBase=0x%08x [08A4]=0x%08x [0A50]=0x%08x [0A5A]=0x%04x [0D6E]=0x%04x [0A1C]=0x%08x\n",
+               M68kReadLong (0x0118u), M68kReadLong (0x02A6u),
+               M68kReadLong (0x02AAu), M68kReadLong (0x0108u),
+               M68kReadLong (0x0824u), M68kReadLong (0x08A4u),
+               M68kReadLong (0x0A50u), M68kReadWord (0x0A5Au),
+               M68kReadWord (0x0D6Eu), M68kReadLong (0x0A1Cu));
+    }
     while (Executed < MaxTotal) {
+        if (TraceWild) {
+            UINT32 Wpc = g_M68kContext.PC & 0xFFFFFFFFu;
+            if (!BlitLogged && Wpc >= 0x40878680u && Wpc <= 0x4087868Au) {
+                UINT32 K, N = (WildCnt < 24u) ? WildCnt : 24u;
+                BlitLogged = TRUE;
+                Print (L"C15WINBLIT pc=0x%08x a4=0x%08x a5=0x%08x d2=0x%08x d0=0x%08x a0=0x%08x sp=0x%08x\n",
+                       Wpc, g_M68kContext.A[4], g_M68kContext.A[5],
+                       g_M68kContext.D[2], g_M68kContext.D[0], g_M68kContext.A[0],
+                       g_M68kContext.Supervisor ? g_M68kContext.SSP : g_M68kContext.A[7]);
+                Print (L"C15WBRING");
+                for (K = 0u; K < N; K++) {
+                    UINT32 Slot = (WildIdx + 64u - N + K) & 63u;
+                    Print (L" %08x/%04x", WildPc[Slot], (UINT32)WildOp[Slot]);
+                }
+                Print (L"\nC15WB_DONE\n");
+            }
+            WildPc[WildIdx] = Wpc;
+            WildOp[WildIdx] = M68kReadWord (Wpc);
+            WildSp[WildIdx] = g_M68kContext.Supervisor ? g_M68kContext.SSP : g_M68kContext.A[7];
+            WildIdx = (WildIdx + 1u) & 63u;
+            WildCnt++;
+            if (!SpinSnapped &&
+                (Wpc == 0x40804A3Eu || Wpc == 0x40804A4Cu || Wpc == 0x40804A9Eu ||
+                 Wpc == 0x40807BB8u || Wpc == 0x40807BD0u ||
+                 Wpc == 0x40804A00u || Wpc == 0x40804640u)) {
+                UINT32 K, N = (WildCnt < 24u) ? WildCnt : 24u;
+                UINT32 Csp = g_M68kContext.Supervisor ? g_M68kContext.SSP : g_M68kContext.A[7];
+                UINT32 Bit = (CodePtr == 0x40858D20u) ? 1u :
+                             (CodePtr == 0x4085AE60u) ? 2u : 4u;
+                SpinSnapped = TRUE;
+                g_C15WildMask |= Bit;
+                Print (L"C15SPIN ptr=0x%08x hit=0x%08x exec=%u sp=0x%08x ret=0x%08x "
+                       L"d0=0x%08x d1=0x%08x a0=0x%08x a1=0x%08x [0AF0]=0x%04x [0C70]=0x%08x [0C6C]=0x%08x\n",
+                       CodePtr, Wpc, (UINT32)Executed, Csp, M68kReadLong (Csp),
+                       g_M68kContext.D[0], g_M68kContext.D[1],
+                       g_M68kContext.A[0], g_M68kContext.A[1],
+                       M68kReadWord (0x0AF0u), M68kReadLong (0x0C70u), M68kReadLong (0x0C6Cu));
+                Print (L"C15SPINRING");
+                for (K = 0u; K < N; K++) {
+                    UINT32 Slot = (WildIdx + 64u - N + K) & 63u;
+                    Print (L" %08x/%04x", WildPc[Slot], (UINT32)WildOp[Slot]);
+                }
+                Print (L"\n");
+                if ((g_C15WildMask & 7u) == 7u) { Print (L"C15GUI3_DONE\n"); }
+            }
+        }
+        if (TraceWild && g_C15OddA6Log < 2u && (g_M68kContext.A[6] & 1u) != 0u) {
+            UINT32 K, N = (WildCnt < 24u) ? WildCnt : 24u;
+            g_C15OddA6Log++;
+            Print (L"C15ODDA6[%u] ptr=0x%08x pc=0x%08x a6=0x%08x sp=0x%08x d0=0x%08x\n",
+                   g_C15OddA6Log - 1u, CodePtr, g_M68kContext.PC, g_M68kContext.A[6],
+                   g_M68kContext.Supervisor ? g_M68kContext.SSP : g_M68kContext.A[7],
+                   g_M68kContext.D[0]);
+            Print (L"C15OA6RING");
+            for (K = 0u; K < N; K++) {
+                UINT32 Slot = (WildIdx + 64u - N + K) & 63u;
+                Print (L" %08x/%04x", WildPc[Slot], (UINT32)WildOp[Slot]);
+            }
+            Print (L"\n");
+        }
+        if (TraceWild && g_C15LowPcLog < 2u && g_M68kContext.PC < 0x0400u) {
+            UINT32 K, N = (WildCnt < 24u) ? WildCnt : 24u;
+            g_C15LowPcLog++;
+            Print (L"C15LOWPC[%u] ptr=0x%08x pc=0x%08x a6=0x%08x sp=0x%08x d0=0x%08x\n",
+                   g_C15LowPcLog - 1u, CodePtr, g_M68kContext.PC, g_M68kContext.A[6],
+                   g_M68kContext.Supervisor ? g_M68kContext.SSP : g_M68kContext.A[7],
+                   g_M68kContext.D[0]);
+            Print (L"C15LPCRING");
+            for (K = 0u; K < N; K++) {
+                UINT32 Slot = (WildIdx + 64u - N + K) & 63u;
+                Print (L" %08x/%04x", WildPc[Slot], (UINT32)WildOp[Slot]);
+            }
+            Print (L"\n");
+        }
+        if (TraceWild && g_C15OddSpLog < 4u) {
+            UINT32 CurSp = g_M68kContext.Supervisor ? g_M68kContext.SSP : g_M68kContext.A[7];
+            if ((CurSp & 1u) != 0u) {
+                UINT32 K, N = (WildCnt < 24u) ? WildCnt : 24u;
+                g_C15OddSpLog++;
+                Print (L"C15ODDSP[%u] ptr=0x%08x pc=0x%08x sp=0x%08x a6=0x%08x d0=0x%08x\n",
+                       g_C15OddSpLog - 1u, CodePtr, g_M68kContext.PC, CurSp,
+                       g_M68kContext.A[6], g_M68kContext.D[0]);
+                Print (L"C15ODDRING");
+                for (K = 0u; K < N; K++) {
+                    UINT32 Slot = (WildIdx + 64u - N + K) & 63u;
+                    Print (L" %08x/%04x", WildPc[Slot], (UINT32)WildOp[Slot]);
+                }
+                Print (L"\n");
+            }
+        }
         if (CodePtr == 0x0079C360u && TraceN < 80u) {
             TracePc[TraceN] = g_M68kContext.PC & 0xFFFFFFFFu;
             TraceOp[TraceN] = M68kReadWord (g_M68kContext.PC);
@@ -8361,7 +8948,7 @@ NatCupRun68k (
         /* Small batches: M68kExecuteBlock only stops on Halted, so after
            the sentinel STOP fires we may overshoot a few instructions
            (zeros -> ori.b #0,d0); 8-wide batches keep that bounded. */
-        Executed += M68kExecuteBlock (CodePtr == 0x0079C360u ? 1u : 8u);
+        Executed += M68kExecuteBlock ((CodePtr == 0x0079C360u || TraceWild) ? 1u : 8u);
         }
         if (g_M68kContext.Stopped &&
             g_M68kContext.PC >= Sentinel &&
@@ -8385,6 +8972,25 @@ NatCupRun68k (
                          (Pc >= 0xFF000000u);
             if (!Ok) {
                 Outcome = L"wild";
+                if (TraceWild) {
+                    UINT32 K, N = (WildCnt < 24u) ? WildCnt : 24u;
+                    UINT32 Bit = (CodePtr == 0x40858D20u) ? 1u :
+                                 (CodePtr == 0x4085AE60u) ? 2u : 4u;
+                    g_C15WildMask |= Bit;
+                    Print (L"C15GUI3WILD ptr=0x%08x info=0x%08x exec=%u wildpc=0x%08x "
+                           L"sp=0x%08x a0=0x%08x d0=0x%08x d1=0x%08x a6=0x%08x [036E]=0x%08x\n",
+                           CodePtr, ProcInfo, (UINT32)Executed, Pc,
+                           g_M68kContext.Supervisor ? g_M68kContext.SSP : g_M68kContext.A[7],
+                           g_M68kContext.A[0], g_M68kContext.D[0], g_M68kContext.D[1],
+                           g_M68kContext.A[6], M68kReadLong (0x036Eu));
+                    Print (L"C15GUI3RING");
+                    for (K = 0u; K < N; K++) {
+                        UINT32 Slot = (WildIdx + 64u - N + K) & 63u;
+                        Print (L" %08x/%04x", WildPc[Slot], (UINT32)WildOp[Slot]);
+                    }
+                    Print (L"\n");
+                    if ((g_C15WildMask & 7u) == 7u) { Print (L"C15GUI3_DONE\n"); }
+                }
     if (g_Cup68kCallsTotal <= 20u) {
         Print (L"  CUP68K wild pc=0x%08x after %u ins "
                L"sp=0x%08x d0=0x%08x\n",
@@ -8413,6 +9019,13 @@ NatCupRun68k (
                g_Cup68kCallsTotal, Outcome, (UINT32)Executed,
                g_M68kContext.PC, M68kReadWord (g_M68kContext.PC), ResultD0);
     }
+    if (g_C15TrapSeeded != 0u) {
+        UINT16 QdErrAfter = M68kReadWord (0x0D6Eu);
+        if (QdErrAfter != QdErrBefore && (QdErrAfter != 0u || CodePtr == 0x40889D10u)) {
+            Print (L"C15QDERR#%u ptr=0x%08x ok=%u before=0x%04x after=0x%04x\n",
+                   g_Cup68kCallsTotal, CodePtr, RunOk ? 1u : 0u, QdErrBefore, QdErrAfter);
+        }
+    }
 
     /* A routine that did not return via the sentinel has scribbled on
        low globals with a wrong parameter layout; roll the area back so
@@ -8430,10 +9043,47 @@ NatCupRun68k (
         return 0u;
     }
 
-    g_M68kContext = Saved;
-    g_PpcContext.Lr = SavedPpcLr;
-    g_PpcContext.Ctr = SavedPpcCtr;
-    return ResultD0;
+    {
+        UINT32 RetVal = ResultD0;
+        if (IsPascal) {
+            if (PascalResCode == 0u) {
+                RetVal = 0u;
+            } else if (PascalResCode == 1u) {
+                RetVal = (UINT32)M68kReadByte (PascalResSp);
+            } else if (PascalResCode == 2u) {
+                RetVal = (UINT32)M68kReadWord (PascalResSp);
+            } else if (PascalResCode == 3u) {
+                RetVal = M68kReadLong (PascalResSp);
+            }
+        } else if (g_C15TrapSeeded != 0u && (ProcInfo & 0x0Fu) == 2u) {
+            UINT32 ResReg = (ProcInfo >> 6) & 0x1Fu;
+            UINT32 ResSz = (ProcInfo >> 4) & 3u;
+            if (ResReg < 4u) {
+                RetVal = g_M68kContext.D[ResReg] & 0xFFFFFFFFu;
+            } else if (ResReg < 8u) {
+                RetVal = g_M68kContext.A[ResReg - 4u] & 0xFFFFFFFFu;
+            }
+            if (ResSz == 1u) { RetVal &= 0xFFu; }
+            else if (ResSz == 2u) { RetVal &= 0xFFFFu; }
+        }
+        g_M68kContext = Saved;
+        g_PpcContext.Lr = SavedPpcLr;
+        g_PpcContext.Ctr = SavedPpcCtr;
+        if (g_C15TrapSeeded != 0u && (CodePtr == 0x40858D20u || CodePtr == 0x4085B300u)) {
+            if (CodePtr == 0x40858D20u) {
+                /* H-C572: clear stale QDErr left by InitWindows' NewGWorld(0,0,0,0)
+                   so Finder's NewRgn()->QDError() does not throw -50. */
+                CpuWrite16 (0x00000D6Eu, 0u);
+            }
+            PpcGraphicsBlitToDisplay ();
+            Print (L"C15WINBLIT_DONE ptr=0x%08x ok=1 fbwr=%u fb68=%u mbarH=%u menuList=0x%08x qderr=0x%04x\n",
+                   CodePtr, g_C4FramebufferWrites, g_C15Fb68Count,
+                   (UINT32)CpuRead16 (0x00000BAAu),
+                   CpuRead32 (0x00000A1Cu),
+                   (UINT32)CpuRead16 (0x00000D6Eu));
+        }
+        return RetVal;
+    }
 }
 
 static UINT32 NatCfmInspectFinder(UINT32 FinderGuest, UINT32 FinderSize);
@@ -9944,6 +10594,7 @@ NatMemDispatchStub (
                     JmpToc = g_C13FinderMainToc;
                     JmpLr = C13_RETURN_SENTINEL;
                     g_C14BsArmed = 1u;
+                    C15SeedToolTraps ();
                     Print(L"C13FINDERJMP[0] pc=0x%08x lr=0x%08x r1=0x%08x r2=0x%08x dlg=0x%08x finder=0x%08x size=0x%x\n",
                           JmpPc, JmpLr, C13_FINDER_STACK, JmpToc,
                           g_C9NewDlgPtr, FinderGuest, FinderSize);
@@ -10373,6 +11024,18 @@ NatCfmInspectFinder(UINT32 FinderGuest, UINT32 FinderSize)
                     NatMemNameEq(f->imports[K].name, "NewRoutineDescriptorUPP") ||
                     NatMemNameEq(f->imports[K].name, "NewRoutineDescriptorForPascal") ||
                     NatMemNameEq(f->imports[K].name, "DisposeRoutineDescriptor")) {
+                    A = 0;
+                }
+                /* C15 H-C512: Finder CallUniversalProc* was still bound to ROM
+                   frag 6 (0x408EE0C0 -> 0x408EF254 blrl 0xDEADBEEF); host-prefer
+                   to match NatMemHostPreferred() and dispatch via NAT_MEM_H_CALLUNIVPROC. */
+                if (NatMemNameEq(f->imports[K].name, "CallUniversalProc") ||
+                    NatMemNameEq(f->imports[K].name, "CallUniversalProcPtr") ||
+                    NatMemNameEq(f->imports[K].name, "CallUniversalProcToMP") ||
+                    NatMemNameEq(f->imports[K].name, "CallOSTrapUniversalProc") ||
+                    NatMemNameEq(f->imports[K].name, "MPCallUniversalProc") ||
+                    NatMemNameEq(f->imports[K].name, "MPCallOSTrapUniversalProc") ||
+                    NatMemNameEq(f->imports[K].name, "MPCallUniversalProcSWI")) {
                     A = 0;
                 }
                 /* C15 H-C504: Finder 0x2400D704..0x2400D9E4 loops forever while
@@ -11209,6 +11872,14 @@ PpcRunGuest (
     g_C15DrawLogN = 0;
     g_C15UpdQueued = 0;
     g_C15NewMenuN = 0;
+    g_C15NmTraceLeft = 0;
+    g_C15NmTraceDone = 0;
+    g_C15NmTraceN = 0;
+    g_C15TrapSeeded = 0;
+    g_C15WildMask = 0;
+    g_C15M68MemLog = 0;
+    g_C15M68ResLog = 0;
+    g_C15PbWaitN = 0;
     g_C15B578N = 0;
     g_C15Bb00N = 0;
     g_C15R31DeadN = 0;
@@ -11371,6 +12042,7 @@ static UINT32 RegSyscallSeen = 0;
             g_PpcContext.Lr = C13_RETURN_SENTINEL;
             g_PpcContext.Pc = g_C13FinderMainEntry;
             g_C14BsArmed = 1u;
+            C15SeedToolTraps ();
             Print(L"C13FINDERJMP[0] pc=0x%08x lr=0x%08x r1=0x%08x r2=0x%08x dlg=0x%08x finder=0x%08x size=0x%x\n",
                   g_PpcContext.Pc, (UINT32)g_PpcContext.Lr,
                   C13_FINDER_STACK, g_C13FinderMainToc, g_C9NewDlgPtr,
@@ -11421,6 +12093,25 @@ static UINT32 RegSyscallSeen = 0;
             if (ExecutedCount != NULL) { *ExecutedCount = Executed; }
             return EFI_SUCCESS;
         }
+        /* H-C530: unblock Finder's stuck async FileMgr ioResult>0 wait loop
+           at 0x2400EA14 (455/463 PPCSAMPLE hits = 98.3% of Finder CPU). */
+        if (g_C13JmpN != 0 && Current == 0x2400EA14u) {
+            UINT32 Pb = g_PpcContext.Gpr[28] & 0xFFFFFFFFu;
+            if (Pb >= 0x1000u) {
+                INT16 IoRes = (INT16)NatMemRead16 (Pb + 0x10u);
+                if (IoRes > 0) {
+                    if (g_C15PbWaitN < 8u) {
+                        Print (L"C15PBWAIT[%u] pb=0x%08x ioRes=%d vref=%d dir=%u lr=0x%08x\n",
+                               g_C15PbWaitN, Pb, (INT32)IoRes,
+                               (INT32)(INT16)NatMemRead16 (Pb + 0x16u),
+                               CpuRead32 (Pb + 0x30u),
+                               g_PpcContext.Lr & 0xFFFFFFFFu);
+                    }
+                    g_C15PbWaitN++;
+                    NatMemWrite16 (Pb + 0x10u, 0xFFD5u); /* fnfErr = -43 */
+                }
+            }
+        }
         if (g_C13JmpN != 0 &&
             (Current == 0x0000BA20u || Current == 0x0000BA28u) &&
             g_C13TraceN < 32u) {
@@ -11451,10 +12142,27 @@ static UINT32 RegSyscallSeen = 0;
                               g_PpcContext.Lr & 0xFFFFFFFFu);
                         g_C15UpdQueued++;
                     }
+                    if (g_C15NmTraceDone == 0u &&
+                        NatMemNameEq(g_C15WatchName[Wi], "NewMenu")) {
+                        g_C15NmTraceDone = 1u;
+                        g_C15NmTraceLeft = 48u;
+                        g_C15NmTraceN = 0u;
+                    }
                     g_C15DrawLogN++;
                     break;
                 }
             }
+        }
+        if (g_C15NmTraceLeft != 0u) {
+            Print(L"C15NM[%u] pc=0x%08x ins=0x%08x lr=0x%08x ctr=0x%08x r3=0x%08x r4=0x%08x r12=0x%08x\n",
+                  g_C15NmTraceN, Current, CpuRead32(Current),
+                  g_PpcContext.Lr & 0xFFFFFFFFu,
+                  g_PpcContext.Ctr & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[4] & 0xFFFFFFFFu,
+                  g_PpcContext.Gpr[12] & 0xFFFFFFFFu);
+            g_C15NmTraceN++;
+            g_C15NmTraceLeft--;
         }
         if (g_C13JmpN != 0 && g_C14ThrowN < 8u && Current == 0x2416A964u) {
             UINT32 Err = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
@@ -13191,6 +13899,16 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
                   L"was=0x%08x upp=0x%08x\n",
                   R2, Old, Upp);
         }
+        if (g_C15TrapSeeded != 0u && Current == 0x4091ED5Cu && g_C15Ed5cLog < 4u) {
+            g_C15Ed5cLog++;
+            Print (L"C15ED5C[%u] r0=0x%08x r2=0x%08x r12=0x%08x r3=0x%08x lr=0x%08x\n",
+                   g_C15Ed5cLog - 1u,
+                   g_PpcContext.Gpr[0] & 0xFFFFFFFFu,
+                   g_PpcContext.Gpr[2] & 0xFFFFFFFFu,
+                   g_PpcContext.Gpr[12] & 0xFFFFFFFFu,
+                   g_PpcContext.Gpr[3] & 0xFFFFFFFFu,
+                   g_PpcContext.Lr & 0xFFFFFFFFu);
+        }
         if (g_C9ResArg2 != 0u && g_C9ResImp == 0u &&
             Current == 0x4091ED1Cu) {
             UINT32 R2 = g_PpcContext.Gpr[2] & 0xFFFFFFFFu;
@@ -13704,7 +14422,7 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
         }
         UINT32 Next = 0;
         EFI_STATUS Status = EFI_SUCCESS;
-        if (Current >= 0x00600000 && Current < 0x00A00000) { extern UINT32 g_LastCupSavedLr; if (g_LastCupSavedLr >= 0x40800000 && g_LastCupSavedLr < 0x50C00000) { g_PpcContext.Pc = g_LastCupSavedLr; g_PpcContext.Lr = g_LastCupSavedLr; Current = g_LastCupSavedLr; } else { UINT32 T = (g_PpcContext.Lr >= 0x40800000 && g_PpcContext.Lr < 0x50C00000) ? g_PpcContext.Lr : (Current + 16); g_PpcContext.Pc = T; Current = T; g_PpcContext.Lr = g_LastCupSavedLr; } }
+        if (Current >= 0x00600000 && Current < 0x00A00000) { extern UINT32 g_LastCupSavedLr; if (g_C15TrapSeeded != 0u && g_LastCupSavedLr == 0x40906960u && (g_PpcContext.Lr & 0xFFFFFFFFu) == 0x40906970u) { g_PpcContext.Gpr[3] = 0u; g_PpcContext.Pc = 0x40906970u; Current = 0x40906970u; } else if (g_LastCupSavedLr >= 0x40800000 && g_LastCupSavedLr < 0x50C00000) { g_PpcContext.Pc = g_LastCupSavedLr; g_PpcContext.Lr = g_LastCupSavedLr; Current = g_LastCupSavedLr; } else { UINT32 T = (g_PpcContext.Lr >= 0x40800000 && g_PpcContext.Lr < 0x50C00000) ? g_PpcContext.Lr : (Current + 16); g_PpcContext.Pc = T; Current = T; g_PpcContext.Lr = g_LastCupSavedLr; } }
         if (g_DrNativeHandoff != 0u && g_QdRenderSteered != 0u &&
             g_C4BlitPrinted != 0u && Current == 0x0000BA28u) {
             UINT32 GlueLr = g_PpcContext.Lr & 0xFFFFFFFFu;
