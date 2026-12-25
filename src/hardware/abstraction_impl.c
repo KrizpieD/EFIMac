@@ -1059,8 +1059,8 @@ PpcGetFrameBufferInfo (
 }
 
 /**
-  Read a pixel from the guest framebuffer (big-endian 0xRRGGBB00).
-  Unmapped or out-of-bounds reads return zero.
+  Read a pixel from the guest framebuffer (big-endian 0x00RRGGBB / ARGB32,
+  matching Classic Mac OS 32-bit QuickDraw). Unmapped or OOB reads return 0.
 **/
 static
 UINT32
@@ -1085,8 +1085,8 @@ FrameBufferReadPixel (
 }
 
 /**
-  Write a pixel to the guest framebuffer in big-endian 0xRRGGBB00 layout.
-  Out-of-bounds writes are dropped.
+  Write a pixel to the guest framebuffer in big-endian 0x00RRGGBB / ARGB32
+  layout (matching Classic Mac OS 32-bit QuickDraw). OOB writes are dropped.
 **/
 static
 VOID
@@ -1135,9 +1135,11 @@ PpcGraphicsBlitToDisplay (
         UINTN X;
         for (X = 0; X < W; X++) {
             UINT32 GuestColor = FrameBufferReadPixel((UINT32)X, (UINT32)Y);
-            UINT8 R = (UINT8)(GuestColor >> 24);
-            UINT8 G = (UINT8)(GuestColor >> 16);
-            UINT8 B = (UINT8)(GuestColor >> 8);
+            /* H-C511: Mac OS 9 32-bit QuickDraw RGBDirect writes big-endian
+               0x00RRGGBB (bytes AA RR GG BB). */
+            UINT8 R = (UINT8)(GuestColor >> 16);
+            UINT8 G = (UINT8)(GuestColor >> 8);
+            UINT8 B = (UINT8)(GuestColor);
             UINT32 HostColor;
             if (Bgr) {
                 // BGR layout: byte0=Blue, byte1=Green, byte2=Red, byte3=reserved.

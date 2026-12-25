@@ -870,11 +870,6 @@ static CHAR8  g_C15WatchName[C15_WATCH_MAX][24];
 static UINT32 g_C15DrawLogN = 0;
 static UINT32 g_C15UpdQueued = 0;
 static UINT32 g_C15NewMenuN = 0;
-static UINT32 g_C15MenuN = 0;
-static UINT32 g_C15MenuBarDrawN = 0;
-static UINT16 g_C15MenuIds[16];
-static CHAR8  g_C15MenuTitles[16][32];
-static UINT8  g_C15MenuRaw0[16];
 static UINT32 g_C15B578N = 0;
 static UINT32 g_C15Bb00N = 0;
 static UINT32 g_C15R31DeadN = 0;
@@ -8023,161 +8018,6 @@ static UINT32 NatQdOriginV = 0;
 #define NAT_QD_SCREEN_BASE 0x18000000u
 static UINT32 g_C10QdPixN = 0;
 
-static UINT32
-NatQdScreenWidth (VOID)
-{
-    PPC_FRAMEBUFFER_INFO Fb;
-    if (!EFI_ERROR (PpcGetFrameBufferInfo (&Fb)) && Fb.Width != 0u) { return Fb.Width; }
-    return 1024u;
-}
-
-static UINT32
-NatQdScreenHeight (VOID)
-{
-    PPC_FRAMEBUFFER_INFO Fb;
-    if (!EFI_ERROR (PpcGetFrameBufferInfo (&Fb)) && Fb.Height != 0u) { return Fb.Height; }
-    return 768u;
-}
-
-static UINT32
-NatQdScreenRowBytes (VOID)
-{
-    return NatQdScreenWidth () * 4u;
-}
-
-static VOID
-NatQdFillRectPixels (INT16 Top, INT16 Left, INT16 Bottom, INT16 Right, UINT32 Color)
-{
-    INT32 T = Top, L = Left, B = Bottom, R = Right;
-    INT32 W = (INT32)NatQdScreenWidth ();
-    INT32 H = (INT32)NatQdScreenHeight ();
-    INT32 Y, X;
-    UINT32 RowBytes = NatQdScreenRowBytes ();
-    if (T < 0) { T = 0; }
-    if (L < 0) { L = 0; }
-    if (B > H) { B = H; }
-    if (R > W) { R = W; }
-    if (B <= T || R <= L) { return; }
-    for (Y = T; Y < B; Y++) {
-        UINT32 Row = NAT_QD_SCREEN_BASE + (UINT32)Y * RowBytes;
-        for (X = L; X < R; X++) {
-            CpuWrite32 (Row + (UINT32)X * 4u, Color);
-        }
-    }
-}
-
-static const UINT8 *
-C15Glyph5x7 (
-    IN UINT8 Ch
-    )
-{
-    static const UINT8 G_Apple[7] = { 0x02, 0x04, 0x0E, 0x1F, 0x1E, 0x1F, 0x0E };
-    static const UINT8 G_Dot[7]   = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x04 };
-    static const UINT8 G_A[7] = { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 };
-    static const UINT8 G_B[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E };
-    static const UINT8 G_C[7] = { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E };
-    static const UINT8 G_D[7] = { 0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C };
-    static const UINT8 G_E[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F };
-    static const UINT8 G_F[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10 };
-    static const UINT8 G_G[7] = { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F };
-    static const UINT8 G_H[7] = { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 };
-    static const UINT8 G_I[7] = { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E };
-    static const UINT8 G_L[7] = { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F };
-    static const UINT8 G_N[7] = { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 };
-    static const UINT8 G_O[7] = { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E };
-    static const UINT8 G_P[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 };
-    static const UINT8 G_R[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 };
-    static const UINT8 G_S[7] = { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E };
-    static const UINT8 G_T[7] = { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 };
-    static const UINT8 G_V[7] = { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04 };
-    static const UINT8 G_W[7] = { 0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11 };
-    static const UINT8 G_a[7] = { 0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F };
-    static const UINT8 G_c[7] = { 0x00, 0x00, 0x0E, 0x10, 0x10, 0x11, 0x0E };
-    static const UINT8 G_d[7] = { 0x01, 0x01, 0x0D, 0x13, 0x11, 0x11, 0x0F };
-    static const UINT8 G_e[7] = { 0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E };
-    static const UINT8 G_i[7] = { 0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E };
-    static const UINT8 G_l[7] = { 0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E };
-    static const UINT8 G_n[7] = { 0x00, 0x00, 0x16, 0x19, 0x11, 0x11, 0x11 };
-    static const UINT8 G_o[7] = { 0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E };
-    static const UINT8 G_p[7] = { 0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10 };
-    static const UINT8 G_t[7] = { 0x04, 0x04, 0x1F, 0x04, 0x04, 0x04, 0x03 };
-    static const UINT8 G_w[7] = { 0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A };
-    if (Ch == 0x14u) return G_Apple;
-    switch (Ch) {
-    case 'A': return G_A; case 'B': return G_B; case 'C': return G_C;
-    case 'D': return G_D; case 'E': return G_E; case 'F': return G_F;
-    case 'G': return G_G; case 'H': return G_H; case 'I': return G_I;
-    case 'L': return G_L; case 'N': return G_N; case 'O': return G_O;
-    case 'P': return G_P; case 'R': return G_R; case 'S': return G_S;
-    case 'T': return G_T; case 'V': return G_V; case 'W': return G_W;
-    case 'a': return G_a; case 'c': return G_c; case 'd': return G_d;
-    case 'e': return G_e; case 'i': return G_i; case 'l': return G_l;
-    case 'n': return G_n; case 'o': return G_o; case 'p': return G_p;
-    case 't': return G_t; case 'w': return G_w;
-    case ' ': return NULL;
-    default:  return G_Dot;
-    }
-}
-
-static VOID
-C15RenderMenuBar (
-    VOID
-    )
-{
-    UINT16 SW = (UINT16)NatQdScreenWidth ();
-    UINT16 SH = (UINT16)NatQdScreenHeight ();
-    UINT32 RowBytes = NatQdScreenRowBytes ();
-    UINT32 Mi;
-    INT32 CurX = 14;
-    /* Guest FB format verified in PpcGraphicsBlitToDisplay: 0xRRGGBB00. */
-    NatQdFillRectPixels (0, 0, 1, (INT16)SW, 0xFFFFFF00u);
-    NatQdFillRectPixels (1, 0, 20, (INT16)SW, 0xDDDDDD00u);
-    NatQdFillRectPixels (20, 0, 21, (INT16)SW, 0x00000000u);
-    for (Mi = 0; Mi < g_C15MenuN; Mi++) {
-        UINT32 Ci;
-        const CHAR8 *S = g_C15MenuTitles[Mi];
-        if (g_C15MenuRaw0[Mi] == 0x14u) {
-            const UINT8 *G = C15Glyph5x7 (0x14u);
-            UINT32 Gy, Gx;
-            for (Gy = 0; Gy < 7u; Gy++) {
-                UINT32 Row = NAT_QD_SCREEN_BASE + (6u + Gy) * RowBytes;
-                for (Gx = 0; Gx < 5u; Gx++) {
-                    if ((G[Gy] & (1u << (4u - Gx))) != 0u &&
-                        CurX + (INT32)Gx < (INT32)SW) {
-                        CpuWrite32 (Row + (UINT32)(CurX + (INT32)Gx) * 4u, 0x00000000u);
-                        CpuWrite32 (Row + RowBytes + (UINT32)(CurX + (INT32)Gx) * 4u, 0x00000000u);
-                    }
-                }
-            }
-            CurX += 20;
-            continue;
-        }
-        for (Ci = 0; S[Ci] != '\0' && CurX + 6 < (INT32)SW; Ci++) {
-            const UINT8 *G = C15Glyph5x7 ((UINT8)S[Ci]);
-            if (G != NULL) {
-                UINT32 Gy, Gx;
-                for (Gy = 0; Gy < 7u; Gy++) {
-                    UINT32 Row = NAT_QD_SCREEN_BASE + (7u + Gy) * RowBytes;
-                    for (Gx = 0; Gx < 5u; Gx++) {
-                        if ((G[Gy] & (1u << (4u - Gx))) != 0u) {
-                            CpuWrite32 (Row + (UINT32)(CurX + (INT32)Gx) * 4u, 0x00000000u);
-                        }
-                    }
-                }
-            }
-            CurX += 7;
-        }
-        CurX += 16;
-    }
-    PpcGraphicsBlitToDisplay ();
-    if (g_C15MenuBarDrawN < 12u) {
-        Print (L"C15MENUBAR[%u] menus=%u w=%u h=%u blit=1 lr=0x%08x\n",
-               g_C15MenuBarDrawN, g_C15MenuN, (UINT32)SW, (UINT32)SH,
-               g_PpcContext.Lr & 0xFFFFFFFFu);
-    }
-    g_C15MenuBarDrawN++;
-}
-
 /* --- Guest virtual screen -------------------------------------------------
    The System's QuickDraw is native PowerPC and draws into a PixMap; it reaches
    that PixMap through the QuickDraw globals block (the entry fragment's
@@ -8211,47 +8051,94 @@ NatQdInstallScreen (
     CpuWrite16 (0x0000B900u + 0x5C, SW);                 /* bounds.right */
     CpuWrite32 (0x0000B900u + 0xCA, 0x0000B940u);        /* thePort */
 
-    /* Colour GrafPort @0xB940. */
-    CpuWrite32 (0x0000B940u + 0x00, 0x0000BD80u);        /* device (GDHandle) */
+    /* visRgn @0xBE10 (handle @0xBE00) and clipRgn @0xBE30 (handle @0xBE20):
+       full-screen rectangular regions (rgnSize=10, bbox=(0,0,SH,SW)). */
+    CpuWrite16 (0x0000BE10u + 0x00, 10u);
+    CpuWrite16 (0x0000BE10u + 0x02, 0u);
+    CpuWrite16 (0x0000BE10u + 0x04, 0u);
+    CpuWrite16 (0x0000BE10u + 0x06, SH);
+    CpuWrite16 (0x0000BE10u + 0x08, SW);
+    CpuWrite32 (0x0000BE00u, 0x0000BE10u);
+
+    CpuWrite16 (0x0000BE30u + 0x00, 10u);
+    CpuWrite16 (0x0000BE30u + 0x02, 0u);
+    CpuWrite16 (0x0000BE30u + 0x04, 0u);
+    CpuWrite16 (0x0000BE30u + 0x06, SH);
+    CpuWrite16 (0x0000BE30u + 0x08, SW);
+    CpuWrite32 (0x0000BE20u, 0x0000BE30u);
+
+    /* Minimal ColorTable @0xBE50 (CTabHandle @0xBE40) for RGBDirect PixMap. */
+    CpuWrite32 (0x0000BE50u + 0x00, 1u);                 /* ctSeed */
+    CpuWrite16 (0x0000BE50u + 0x04, 0u);                 /* ctFlags */
+    CpuWrite16 (0x0000BE50u + 0x06, 0u);                 /* ctSize = 0 (1 entry) */
+    CpuWrite32 (0x0000BE50u + 0x08, 0u);                 /* ctTable[0] */
+    CpuWrite32 (0x0000BE50u + 0x0C, 0u);
+    CpuWrite32 (0x0000BE40u, 0x0000BE50u);
+
+    /* Colour GrafPort @0xB940 (exact Apple IM offsets, 0x6C bytes). */
+    CpuWrite16 (0x0000B940u + 0x00, 0u);                 /* device (2 bytes!) */
     CpuWrite32 (0x0000B940u + 0x02, 0x0000BC80u);        /* portPixMap handle */
-    CpuWrite16 (0x0000B940u + 0x06, 0xFFFF);             /* portVersion = colour */
-    CpuWrite16 (0x0000B940u + 0x08, 0x0000);             /* grafVars = 0 */
-    CpuWrite16 (0x0000B940u + 0x10, 0);                  /* portRect.top */
-    CpuWrite16 (0x0000B940u + 0x12, 0);                  /* portRect.left */
+    CpuWrite16 (0x0000B940u + 0x06, 0xC000u);            /* portVersion = CGrafPort */
+    CpuWrite32 (0x0000B940u + 0x08, 0x00000000u);        /* grafVars = 0 */
+    CpuWrite16 (0x0000B940u + 0x0C, 0u);                 /* chExtra */
+    CpuWrite16 (0x0000B940u + 0x0E, 0x8000u);            /* pnLocHFrac */
+    CpuWrite16 (0x0000B940u + 0x10, 0u);                 /* portRect.top */
+    CpuWrite16 (0x0000B940u + 0x12, 0u);                 /* portRect.left */
     CpuWrite16 (0x0000B940u + 0x14, SH);                 /* portRect.bottom */
     CpuWrite16 (0x0000B940u + 0x16, SW);                 /* portRect.right */
-    CpuWrite16 (0x0000B940u + 0x42, 0x0000);             /* pnVis >= 0 */
+    CpuWrite32 (0x0000B940u + 0x18, 0x0000BE00u);        /* visRgn handle */
+    CpuWrite32 (0x0000B940u + 0x1C, 0x0000BE20u);        /* clipRgn handle */
+    CpuWrite32 (0x0000B940u + 0x20, 0x00000000u);        /* bkPixPat */
+    CpuWrite16 (0x0000B940u + 0x24, 0x0000u);            /* rgbFgColor = black */
+    CpuWrite16 (0x0000B940u + 0x26, 0x0000u);
+    CpuWrite16 (0x0000B940u + 0x28, 0x0000u);
+    CpuWrite16 (0x0000B940u + 0x2A, 0xFFFFu);            /* rgbBkColor = white */
+    CpuWrite16 (0x0000B940u + 0x2C, 0xFFFFu);
+    CpuWrite16 (0x0000B940u + 0x2E, 0xFFFFu);
+    CpuWrite32 (0x0000B940u + 0x30, 0x00000000u);        /* pnLoc */
+    CpuWrite32 (0x0000B940u + 0x34, 0x00010001u);        /* pnSize (1,1) */
+    CpuWrite16 (0x0000B940u + 0x38, 8u);                 /* pnMode = patCopy */
+    CpuWrite16 (0x0000B940u + 0x42, 0x0000u);            /* pnVis >= 0 */
     CpuWrite32 (0x0000B940u + 0x60, 0x00000000u);        /* rgnSave */
 
-    /* PixMap @0xBC00. */
+    /* PixMap @0xBC00 (0x32 bytes). */
     CpuWrite32 (0x0000BC00u + 0x00, NAT_QD_SCREEN_BASE);
     CpuWrite16 (0x0000BC00u + 0x04, RB);
-    CpuWrite16 (0x0000BC00u + 0x06, 0);
-    CpuWrite16 (0x0000BC00u + 0x08, 0);
+    CpuWrite16 (0x0000BC00u + 0x06, 0u);
+    CpuWrite16 (0x0000BC00u + 0x08, 0u);
     CpuWrite16 (0x0000BC00u + 0x0A, SH);
     CpuWrite16 (0x0000BC00u + 0x0C, SW);
-    CpuWrite16 (0x0000BC00u + 0x0E, 0);                  /* pmVersion */
-    CpuWrite16 (0x0000BC00u + 0x10, 0);                  /* packType */
-    CpuWrite32 (0x0000BC00u + 0x12, 0);                  /* packSize */
+    CpuWrite16 (0x0000BC00u + 0x0E, 0u);                 /* pmVersion */
+    CpuWrite16 (0x0000BC00u + 0x10, 0u);                 /* packType */
+    CpuWrite32 (0x0000BC00u + 0x12, 0u);                 /* packSize */
     CpuWrite32 (0x0000BC00u + 0x16, 0x00480000u);        /* hRes 72 dpi */
     CpuWrite32 (0x0000BC00u + 0x1A, 0x00480000u);        /* vRes 72 dpi */
-    CpuWrite16 (0x0000BC00u + 0x1E, 16);                 /* pixelType RGBDirect */
-    CpuWrite16 (0x0000BC00u + 0x20, 32);                 /* pixelSize */
-    CpuWrite16 (0x0000BC00u + 0x22, 3);                  /* cmpCount */
-    CpuWrite16 (0x0000BC00u + 0x24, 8);                  /* cmpSize */
-    CpuWrite16 (0x0000BC00u + 0x2A, 0);                  /* pmTable */
-    CpuWrite16 (0x0000BC00u + 0x2C, 0);
-    CpuWrite32 (0x0000BC00u + 0x2E, 0);                  /* pmReserved */
+    CpuWrite16 (0x0000BC00u + 0x1E, 16u);                /* pixelType RGBDirect */
+    CpuWrite16 (0x0000BC00u + 0x20, 32u);                /* pixelSize */
+    CpuWrite16 (0x0000BC00u + 0x22, 3u);                 /* cmpCount */
+    CpuWrite16 (0x0000BC00u + 0x24, 8u);                 /* cmpSize */
+    CpuWrite32 (0x0000BC00u + 0x26, 0u);                 /* planeBytes */
+    CpuWrite32 (0x0000BC00u + 0x2A, 0x0000BE40u);        /* pmTable (CTabHandle) */
+    CpuWrite32 (0x0000BC00u + 0x2E, 0u);                 /* pmReserved */
     CpuWrite32 (0x0000BC80u + 0x00, 0x0000BC00u);        /* PixMapHandle */
 
-    /* GDevice @0xBD00. */
-    CpuWrite16 (0x0000BD00u + 0x02, 0);                  /* gdID */
-    CpuWrite16 (0x0000BD00u + 0x14, 0x0100);             /* gdFlags bit 8 */
+    /* GDevice @0xBD00 (exact Apple IM offsets, 0x3E bytes). */
+    CpuWrite16 (0x0000BD00u + 0x00, 0xFFDFu);            /* gdRefNum (-33) */
+    CpuWrite16 (0x0000BD00u + 0x02, 0u);                 /* gdID */
+    CpuWrite16 (0x0000BD00u + 0x04, 2u);                 /* gdType = directType */
+    CpuWrite32 (0x0000BD00u + 0x06, 0u);                 /* gdITable */
+    CpuWrite16 (0x0000BD00u + 0x0A, 0u);                 /* gdResPref */
+    CpuWrite32 (0x0000BD00u + 0x0C, 0u);                 /* gdSearchProc */
+    CpuWrite32 (0x0000BD00u + 0x10, 0u);                 /* gdCompProc */
+    CpuWrite16 (0x0000BD00u + 0x14, 0xE901u);            /* active|noDriver|screen|main|ext32|color */
     CpuWrite32 (0x0000BD00u + 0x16, 0x0000BC80u);        /* gdPMap */
-    CpuWrite16 (0x0000BD00u + 0x1A, 0);
-    CpuWrite16 (0x0000BD00u + 0x1C, 0);
-    CpuWrite16 (0x0000BD00u + 0x1E, SH);
-    CpuWrite16 (0x0000BD00u + 0x20, SW);
+    CpuWrite32 (0x0000BD00u + 0x1A, 0u);                 /* gdRefCon */
+    CpuWrite32 (0x0000BD00u + 0x1E, 0u);                 /* gdNextGD (was smashed!) */
+    CpuWrite16 (0x0000BD00u + 0x22, 0u);                 /* gdRect.top */
+    CpuWrite16 (0x0000BD00u + 0x24, 0u);                 /* gdRect.left */
+    CpuWrite16 (0x0000BD00u + 0x26, SH);                 /* gdRect.bottom */
+    CpuWrite16 (0x0000BD00u + 0x28, SW);                 /* gdRect.right */
+    CpuWrite32 (0x0000BD00u + 0x2A, 0x00000080u);        /* gdMode = 32-bit */
     CpuWrite32 (0x0000BD80u + 0x00, 0x0000BD00u);        /* GDeviceHandle */
 
     /* Low-memory video globals. */
@@ -9163,12 +9050,7 @@ NatMemDispatchStub (
             g_C13TraceN++;
         }
         if (!NatRectEmpty (T, L, B, Rr)) {
-            /* Guest FB is big-endian 0xRRGGBB00 (abstraction_impl.c). */
-            NatQdFillRectPixels (T, L, (INT16)(T + 1), Rr, 0x00000000u);
-            NatQdFillRectPixels ((INT16)(B - 1), L, B, Rr, 0x00000000u);
-            NatQdFillRectPixels (T, L, B, (INT16)(L + 1), 0x00000000u);
-            NatQdFillRectPixels (T, (INT16)(Rr - 1), B, Rr, 0x00000000u);
-            PpcGraphicsBlitToDisplay();
+            /* H-C510: removed hardcoded black host-painted placeholder. */
         }
         Res = 0; break;
     }
@@ -9194,11 +9076,7 @@ NatMemDispatchStub (
                   (INT32)T, (INT32)L, (INT32)B, (INT32)Rr, Pix);
             g_C13TraceN++;
         }
-        if (Pix != 0u) {
-            /* C10 scoped: draw solid black for visible bbox (0xRRGGBB00). */
-            NatQdFillRectPixels (T, L, B, Rr, 0x00000000u);
-            PpcGraphicsBlitToDisplay();
-        }
+        /* H-C510: removed hardcoded black host-painted placeholder. */
         Res = 0; break;
     }
 
@@ -9510,22 +9388,8 @@ NatMemDispatchStub (
         if (TL > 63u) { TL = 63u; }
         for (Ti = 0; Ti < TL; Ti++) { T[Ti] = (CHAR8)NatMemRead8 (Data + 15u + Ti); }
         T[TL] = 0;
-        if (BeforeId != -1 && R3 != 0u && g_C15MenuN < 16u) {
-            UINT32 Idx = g_C15MenuN++;
-            UINT8 Raw0 = (Data != 0u && TL > 0u) ? NatMemRead8 (Data + 15u) : 0u;
-            UINT8 Len = (TL > 31u) ? 31u : TL;
-            g_C15MenuIds[Idx] = MenuId;
-            g_C15MenuRaw0[Idx] = Raw0;
-            for (Ti = 0; Ti < Len; Ti++) {
-                g_C15MenuTitles[Idx][Ti] = (CHAR8)T[Ti];
-            }
-            g_C15MenuTitles[Idx][Len] = '\0';
-        }
         Print (L"  MENU: InsertMenu hnd=%08x id=%d beforeID=%d title=\"%a\"\n",
                R3, (INT32)(INT16)MenuId, (INT32)BeforeId, T);
-        if (g_C13JmpN != 0u && BeforeId != -1 && R3 != 0u) {
-            C15RenderMenuBar ();
-        }
         Res = 0;
         break;
     }
@@ -9557,9 +9421,6 @@ NatMemDispatchStub (
             g_MenuDrawLog++;
             Print (L"  MENU: DrawMenuBar called (PC=%08x)\n",
                    g_PpcContext.Pc & 0xFFFFFFFF);
-        }
-        if (g_C13JmpN != 0u) {
-            C15RenderMenuBar ();
         }
         Res = 0;
         break;
@@ -10520,13 +10381,6 @@ NatCfmInspectFinder(UINT32 FinderGuest, UINT32 FinderSize)
                 if (NatMemNameEq(f->imports[K].name, "GetNextProcess")) {
                     A = 0;
                 }
-                /* C15 H-C508: ROM NewMenu returns NULL for all 9 Finder menus;
-                   host-prefer NewMenu/InsertMenu/DrawMenuBar for Finder only. */
-                if (NatMemNameEq(f->imports[K].name, "NewMenu") ||
-                    NatMemNameEq(f->imports[K].name, "InsertMenu") ||
-                    NatMemNameEq(f->imports[K].name, "DrawMenuBar")) {
-                    A = 0;
-                }
             }
             if (A != 0) {
                 Imp[K] = A;
@@ -11355,8 +11209,6 @@ PpcRunGuest (
     g_C15DrawLogN = 0;
     g_C15UpdQueued = 0;
     g_C15NewMenuN = 0;
-    g_C15MenuN = 0;
-    g_C15MenuBarDrawN = 0;
     g_C15B578N = 0;
     g_C15Bb00N = 0;
     g_C15R31DeadN = 0;

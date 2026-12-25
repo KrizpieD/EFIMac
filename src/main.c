@@ -16,8 +16,8 @@ UINT32 _fltused = 0;
 #include "ui/ui.h"
 
 // True if the GOP pixel at (X,Y) holds exactly the R/G/B channels of the
-// given guest color (big-endian 0xRRGGBB00), placed according to the GOP
-// pixel format (byte-exact, so channel-position bugs are caught).
+// given guest color (big-endian 0x00RRGGBB / ARGB32, matching Classic Mac OS
+// 32-bit QuickDraw), placed according to the GOP pixel format.
 static
 BOOLEAN
 GopPixelMatches (
@@ -29,9 +29,9 @@ GopPixelMatches (
   IN UINT32 PixelFormat
   )
 {
-  UINT8 R = (UINT8)(GuestColor >> 24);
-  UINT8 G = (UINT8)(GuestColor >> 16);
-  UINT8 B = (UINT8)(GuestColor >> 8);
+  UINT8 R = (UINT8)(GuestColor >> 16);
+  UINT8 G = (UINT8)(GuestColor >> 8);
+  UINT8 B = (UINT8)(GuestColor);
   UINT8* P = GopBase + Y * GopPitch + X * 4;
   if (PixelFormat == PixelBlueGreenRedReserved8BitPerColor) {
     return P[0] == B && P[1] == G && P[2] == R;
@@ -290,20 +290,20 @@ efi_main (
     PPC_FRAMEBUFFER_INFO FbInfo;
     Status = PpcGetFrameBufferInfo(&FbInfo);
     if (!EFI_ERROR(Status) && FbInfo.HostBuffer != NULL) {
-      PpcGraphicsClear(0x10101000);                          // dark grey background
-      PpcGraphicsDrawRect(0, 0, 640, 120, 0xCC000000);       // red band
-      PpcGraphicsDrawRect(0, 120, 640, 120, 0x00CC0000);     // green band
-      PpcGraphicsDrawRect(0, 240, 640, 120, 0x0000CC00);     // blue band
-      PpcGraphicsDrawRect(0, 360, 640, 120, 0xCCCC0000);     // yellow band
+      PpcGraphicsClear(0x00101010);                          // dark grey background
+      PpcGraphicsDrawRect(0, 0, 640, 120, 0x00CC0000);       // red band
+      PpcGraphicsDrawRect(0, 120, 640, 120, 0x0000CC00);     // green band
+      PpcGraphicsDrawRect(0, 240, 640, 120, 0x000000CC);     // blue band
+      PpcGraphicsDrawRect(0, 360, 640, 120, 0x00CCCC00);     // yellow band
       Status = PpcGraphicsBlitToDisplay();
 
-      UINT32 P0 = (UINT32)((UINT8*)FbInfo.HostBuffer)[0] << 24 |
-                  (UINT32)((UINT8*)FbInfo.HostBuffer)[1] << 16 |
-                  (UINT32)((UINT8*)FbInfo.HostBuffer)[2] << 8;
+      UINT32 P0 = ((UINT32)((UINT8*)FbInfo.HostBuffer)[1] << 16) |
+                  ((UINT32)((UINT8*)FbInfo.HostBuffer)[2] << 8) |
+                  ((UINT32)((UINT8*)FbInfo.HostBuffer)[3]);
       UINT8* GopP = (UINT8*)(UINTN)FbInfo.GopFrameBuffer;
       UINT32 P1 = ((UINT32)GopP[2] << 16) | ((UINT32)GopP[1] << 8) | (UINT32)GopP[0];
 
-      if (!EFI_ERROR(Status) && (P0 >> 24) == 0xCC && (P0 & 0xFF0000) == 0) {
+      if (!EFI_ERROR(Status) && (P0 >> 16) == 0xCC && (P0 & 0xFFFF) == 0) {
         Print(L"Graphics self-check: PASS (guest fb 0x%08x, GOP fb 0x%08x)\n", P0, P1);
       } else {
         Print(L"Graphics self-check: FAIL (guest fb 0x%08x, GOP fb 0x%08x)\n", P0, P1);
@@ -326,7 +326,7 @@ efi_main (
       BOOLEAN MultiOk = TRUE;
 
       // Frames 1-3: solid red, green, blue across the full visible area.
-      UINT32 Solids[3] = { 0xCC000000, 0x00CC0000, 0x0000CC00 };
+      UINT32 Solids[3] = { 0x00CC0000, 0x0000CC00, 0x000000CC };
       for (UINTN f = 0; f < 3; f++) {
         PpcGraphicsClear(Solids[f]);
         PpcGraphicsBlitToDisplay();
@@ -341,39 +341,39 @@ efi_main (
       }
 
       // Frame 4: vertical color bands; verify band centers and boundaries.
-      PpcGraphicsClear(0x10101000);
-      PpcGraphicsDrawRect(0, 0, W / 4, H, 0xCC000000);      // red
-      PpcGraphicsDrawRect(W / 4, 0, W / 4, H, 0x00CC0000);  // green
-      PpcGraphicsDrawRect(W / 2, 0, W / 4, H, 0x0000CC00);  // blue
-      PpcGraphicsDrawRect(3 * W / 4, 0, W / 4, H, 0xCCCC0000); // yellow
+      PpcGraphicsClear(0x00101010);
+      PpcGraphicsDrawRect(0, 0, W / 4, H, 0x00CC0000);         // red
+      PpcGraphicsDrawRect(W / 4, 0, W / 4, H, 0x0000CC00);     // green
+      PpcGraphicsDrawRect(W / 2, 0, W / 4, H, 0x000000CC);     // blue
+      PpcGraphicsDrawRect(3 * W / 4, 0, W / 4, H, 0x00CCCC00); // yellow
       PpcGraphicsBlitToDisplay();
 
       BOOLEAN BandsOk =
-        GopPixelMatches(Gop, FbInfo.GopPitch, W / 8, H / 2, 0xCC000000,
+        GopPixelMatches(Gop, FbInfo.GopPitch, W / 8, H / 2, 0x00CC0000,
                         (UINT32)FbInfo.PixelFormat) &&
-        GopPixelMatches(Gop, FbInfo.GopPitch, 3 * W / 8, H / 2, 0x00CC0000,
+        GopPixelMatches(Gop, FbInfo.GopPitch, 3 * W / 8, H / 2, 0x0000CC00,
                         (UINT32)FbInfo.PixelFormat) &&
-        GopPixelMatches(Gop, FbInfo.GopPitch, 5 * W / 8, H / 2, 0x0000CC00,
+        GopPixelMatches(Gop, FbInfo.GopPitch, 5 * W / 8, H / 2, 0x000000CC,
                         (UINT32)FbInfo.PixelFormat) &&
-        GopPixelMatches(Gop, FbInfo.GopPitch, 7 * W / 8, H / 2, 0xCCCC0000,
+        GopPixelMatches(Gop, FbInfo.GopPitch, 7 * W / 8, H / 2, 0x00CCCC00,
                         (UINT32)FbInfo.PixelFormat) &&
-        GopPixelMatches(Gop, FbInfo.GopPitch, W / 2 - 1, H / 2, 0x00CC0000,
+        GopPixelMatches(Gop, FbInfo.GopPitch, W / 2 - 1, H / 2, 0x0000CC00,
                         (UINT32)FbInfo.PixelFormat) &&
-        GopPixelMatches(Gop, FbInfo.GopPitch, W / 2, H / 2, 0x0000CC00,
+        GopPixelMatches(Gop, FbInfo.GopPitch, W / 2, H / 2, 0x000000CC,
                         (UINT32)FbInfo.PixelFormat);
       Print(L"Multi-frame: band frame %s\n", BandsOk ? L"PASS" : L"FAIL");
       MultiOk = MultiOk && BandsOk;
 
       // Corner and out-of-bounds handling.
       BOOLEAN CornersOk =
-        GopPixelMatches(Gop, FbInfo.GopPitch, 0, 0, 0xCC000000,
+        GopPixelMatches(Gop, FbInfo.GopPitch, 0, 0, 0x00CC0000,
                         (UINT32)FbInfo.PixelFormat) &&
-        GopPixelMatches(Gop, FbInfo.GopPitch, W - 1, H - 1, 0xCCCC0000,
+        GopPixelMatches(Gop, FbInfo.GopPitch, W - 1, H - 1, 0x00CCCC00,
                         (UINT32)FbInfo.PixelFormat);
-      PpcGraphicsSetPixel(W + 100, H + 100, 0xFF000000);   // OOB write is dropped
+      PpcGraphicsSetPixel(W + 100, H + 100, 0x00FF0000);   // OOB write is dropped
       PpcGraphicsBlitToDisplay();
       BOOLEAN OobOk =
-        GopPixelMatches(Gop, FbInfo.GopPitch, W - 1, H - 1, 0xCCCC0000,
+        GopPixelMatches(Gop, FbInfo.GopPitch, W - 1, H - 1, 0x00CCCC00,
                         (UINT32)FbInfo.PixelFormat);
       Print(L"Multi-frame: corners %s, OOB dropped %s\n",
             CornersOk ? L"PASS" : L"FAIL", OobOk ? L"PASS" : L"FAIL");
@@ -381,6 +381,10 @@ efi_main (
 
       Print(L"Multi-frame graphics self-check: %s\n",
             MultiOk ? L"PASS" : L"FAIL");
+
+      // Clear the self-test color bars so they never persist into guest boot.
+      PpcGraphicsClear(0x00000000);
+      PpcGraphicsBlitToDisplay();
     } else {
       Print(L"Multi-frame graphics self-check: SKIP (no framebuffer)\n");
     }
