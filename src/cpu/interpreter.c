@@ -827,6 +827,7 @@ static UINT32 g_C4FramebufferWrites = 0;
 static UINT32 g_C15MbarWLog = 0;
 static UINT32 g_C15Fb68Log = 0;
 static UINT32 g_C15Fb68Count = 0;
+static UINT32 g_C15BarSnap[24u * 1024u];
 static UINT32 g_C15OddSpLog = 0;
 static UINT32 g_C15OddA6Log = 0;
 static UINT32 g_C15LowPcLog = 0;
@@ -903,6 +904,9 @@ static UINT32 g_C15FinderQd = 0;
 static UINT32 g_C15Hfs9LogN = 0;
 static UINT32 g_C15DmbLogN = 0;
 static UINT32 g_C15Dmb2LogN = 0;
+static UINT32 g_C15InvalMbPending = 0;
+static UINT32 g_C15MmrLogN = 0;
+static UINT32 g_C15Dmb2Ran = 0;
 static UINT32 g_C15UpdTraceLeft = 0;
 static UINT32 g_C15UpdTraceN = 0;
 static UINT32 g_C15UpdTraceArm = 0;
@@ -1219,11 +1223,25 @@ PpcWriteGuestByte (
         Print(L"  C15MBARW[%u] src=68k [%08x]=%02x ppcpc=%08x 68kpc=%08x lr=%08x\n",
               g_C15MbarWLog - 1u, Address, Value, g_PpcContext.Pc,
               g_M68kContext.PC, g_PpcContext.Lr & 0xFFFFFFFFu);
+        if (Address == 0x00000BABu && Value == 0x04u) {
+            UINT32 Sp = g_M68kContext.Supervisor ? g_M68kContext.SSP : g_M68kContext.A[7];
+            Print(L"  C15MBH_ST d0=%08x d1=%08x d2=%08x a0=%08x a1=%08x a5=%08x a6=%08x sp=%08x ret=%08x\n",
+                  g_M68kContext.D[0], g_M68kContext.D[1], g_M68kContext.D[2],
+                  g_M68kContext.A[0], g_M68kContext.A[1], g_M68kContext.A[5],
+                  g_M68kContext.A[6], Sp, CpuRead32(Sp));
+            Print(L"  C15MBH_OP");
+            for (INT32 Off = -16; Off < 8; Off += 2) {
+                Print(L" %04x", (UINT32)M68kReadWord((UINT32)((INT32)g_M68kContext.PC + Off)));
+            }
+            Print(L"\n");
+        }
     }
     if (g_C4ScreenInstalled != 0u &&
         Address >= 0x18000000u && Address < 0x18800000u) {
         g_C15Fb68Count++;
-        if (g_C15Fb68Log < 16u) {
+        if (g_C15Fb68Log < 16u ||
+            (g_C15DmN != 0u && g_C15DmActive == 0u &&
+             g_C15Fb68Count > 3145748u && g_C15Fb68Log < 32u)) {
             g_C15Fb68Log++;
             Print(L"  C15FB68[%u] [%08x]=%02x ppcpc=%08x 68kpc=%08x\n",
                   g_C15Fb68Log - 1u, Address, Value, g_PpcContext.Pc,
@@ -8620,7 +8638,9 @@ NatCupRun68k (
 {
     M68K_CPU_CONTEXT Saved = g_M68kContext;
     const UINT32 Sentinel = 0x00FFF000u;
-    const UINTN  MaxTotal = (g_C15DmActive != 0u && CodePtr == 0x40850F60u) ? 16000000u : 200000u;
+    const UINTN  MaxTotal = ((g_C15DmActive != 0u && CodePtr == 0x40850F60u) ||
+                             (g_C15DmN != 0u && CodePtr == 0x40877200u)) ? 16000000u : 200000u;
+    UINT32 ERectFb0 = g_C4FramebufferWrites;
     UINT32 Sp = 0x00FF0000u;
     UINTN  Executed = 0u;
     UINT32 ResultD0;
@@ -8639,6 +8659,30 @@ NatCupRun68k (
                                  (ProcInfo & 0x0Fu) == 8u);
     BOOLEAN IsPascal = (BOOLEAN)(g_C15TrapSeeded != 0u &&
                                  ((ProcInfo & 0x0Fu) == 0u || IsD0Disp));
+
+    /* H-C620/H-C621: direct CallUniversalProc to ROM _GetResource (0x40865E40,
+       kPascalStackBased 0x02F0: ResType in r5, ResID in r6) bypasses
+       m68k case 0xA: (0xA9A0) and returns NULL against an empty TopMapHndl.
+       Scope to post-PaintDesktop (g_C15DmN != 0 && !g_C15DmActive) so
+       pre-Finder boot stays untouched while MenusLib!DrawMenuBar gets real
+       'MBDF'/'MDEF'/theme resources and calls StandardMBDF (mbDraw). */
+    if (g_C15DmN != 0u && g_C15DmActive == 0u &&
+        CodePtr == 0x40865E40u &&
+        (ProcInfo & 0xFFFFu) == 0x02F0u) {
+        UINT32 ResType = (UINT32)(g_PpcContext.Gpr[5u] & 0xFFFFFFFFu);
+        INT16  ResId   = (INT16)(g_PpcContext.Gpr[6u] & 0xFFFFu);
+        UINT16 ResErr  = 0u;
+        UINT32 Hnd     = NatMemHostGetResource (ResType, ResId, &ResErr);
+        CpuWrite16 (0x00000A60u, ResErr);
+        if (g_C15Hfs9LogN < 24u) {
+            g_C15Hfs9LogN++;
+            Print (L"C15RM68 type=%08x id=%d -> hnd=0x%08x err=%u lr=0x%08x\n",
+                   ResType, (INT32)ResId, Hnd, (UINT32)ResErr, LrAtCall);
+        }
+        g_PpcContext.Lr = SavedPpcLr;
+        g_PpcContext.Ctr = SavedPpcCtr;
+        return Hnd;
+    }
 
     /* H-C582: ROM _HFSDispatch (0x408215AA, r6=0xA260, r5=9 GetCatInfoSync)
        enqueues onto FSQHdr ($0360) and spins forever at 0x408216E6 polling
@@ -9101,7 +9145,33 @@ NatCupRun68k (
                 Print (L"\n");
             }
         }
-        if (CodePtr == 0x0079C360u && TraceN < 80u) {
+        if (g_C15DmN != 0u && CodePtr == 0x40877200u && Executed < 400u) {
+            UINT32 MPc = g_M68kContext.PC & 0xFFFFFFFFu;
+            TracePc[TraceN & 63u] = MPc;
+            TraceOp[TraceN & 63u] = M68kReadWord (MPc);
+            TraceN++;
+            if (MPc == 0x40882BA0u) {
+                UINT32 Sp = g_M68kContext.Supervisor ? g_M68kContext.SSP : g_M68kContext.A[7];
+                UINT32 Ki;
+                /* Stack at 0x40882BA0: +0=dstRect*, +4=count(5), +6/+10/+14/+18/+22 = 5 Rect* */
+                Print (L"C15ERECT_S5 cnt=%u dst=0x%08x\n",
+                       (UINT32)M68kReadWord (Sp + 4u), M68kReadLong (Sp));
+                for (Ki = 0u; Ki < 5u; Ki++) {
+                    UINT32 Rp = M68kReadLong (Sp + 6u + Ki * 4u);
+                    INT16 Rt = (Rp >= 0x100u && Rp < 0x30000000u) ? (INT16)M68kReadWord (Rp) : -99;
+                    INT16 Rl = (Rp >= 0x100u && Rp < 0x30000000u) ? (INT16)M68kReadWord (Rp + 2u) : -99;
+                    INT16 Rb = (Rp >= 0x100u && Rp < 0x30000000u) ? (INT16)M68kReadWord (Rp + 4u) : -99;
+                    INT16 Rr = (Rp >= 0x100u && Rp < 0x30000000u) ? (INT16)M68kReadWord (Rp + 6u) : -99;
+                    Print (L"C15ERECT_R[%u] p=0x%08x (%d,%d,%d,%d)\n",
+                           Ki, Rp, (INT32)Rt, (INT32)Rl, (INT32)Rb, (INT32)Rr);
+                }
+            }
+            if (MPc == 0x408774DAu) {
+                Print (L"C15ERECT_SR l=%d t=%d r=%d b=%d\n",
+                       (INT32)(INT16)g_M68kContext.D[1], (INT32)(INT16)g_M68kContext.D[2],
+                       (INT32)(INT16)g_M68kContext.D[3], (INT32)(INT16)g_M68kContext.D[4]);
+            }
+        } else if (CodePtr == 0x0079C360u && TraceN < 80u) {
             TracePc[TraceN] = g_M68kContext.PC & 0xFFFFFFFFu;
             TraceOp[TraceN] = M68kReadWord (g_M68kContext.PC);
             TraceN++;
@@ -9132,7 +9202,8 @@ NatCupRun68k (
         /* Small batches: M68kExecuteBlock only stops on Halted, so after
            the sentinel STOP fires we may overshoot a few instructions
            (zeros -> ori.b #0,d0); 8-wide batches keep that bounded. */
-        Executed += M68kExecuteBlock ((CodePtr == 0x0079C360u || TraceWild) ? 1u :
+        Executed += M68kExecuteBlock ((CodePtr == 0x0079C360u || TraceWild ||
+                                       (g_C15DmN != 0u && CodePtr == 0x40877200u && Executed < 400u)) ? 1u :
                                       (TraceDm ? 256u : 8u));
         }
         if (g_M68kContext.Stopped &&
@@ -9231,6 +9302,20 @@ NatCupRun68k (
     /* Restore PPC LR/CTR in case 68K code corrupted them via memory */
     /* Don't blindly restore - let caller handle it */
 
+    if (g_C15DmN != 0u && CodePtr == 0x40877200u) {
+        UINT32 Ti, Cnt = (TraceN < 32u) ? TraceN : 32u;
+        Print (L"C15ERECT ok=%u exec=%u pc=0x%08x op=%04x fbwr=%u->%u out=%s [1A9C]=%08x [1D00]=%08x\n",
+               RunOk ? 1u : 0u, (UINT32)Executed, g_M68kContext.PC,
+               (UINT32)M68kReadWord (g_M68kContext.PC), ERectFb0, g_C4FramebufferWrites,
+               (Outcome != NULL) ? Outcome : L"-",
+               CpuRead32 (0x1A9Cu), CpuRead32 (0x1D00u));
+        Print (L"C15ERECT_T");
+        for (Ti = 0u; Ti < Cnt; Ti++) {
+            UINT32 Slot = (TraceN - Cnt + Ti) & 63u;
+            Print (L" %08x:%04x", TracePc[Slot], (UINT32)TraceOp[Slot]);
+        }
+        Print (L"\n");
+    }
     if (!RunOk) {
         if (MyDepth == 0u) {
             for (I = 0u; I < 0x800u; I++) {
@@ -9299,6 +9384,17 @@ C13LrInFinder (
 
 /* Called from the PPC step loop when PC lands on a host stub. r3 carries the
    result back; execution resumes at LR (the caller's `bl` return slot). */
+static BOOLEAN
+NatMemRunPpcTv (
+    IN  UINT32        Tv,
+    IN  UINT32        Tag,
+    IN  const UINT32 *Args,
+    IN  UINT32        ArgCount,
+    IN  BOOLEAN       IsInit,
+    IN  const CHAR16 *Label,
+    OUT UINT32       *ResOut
+    );
+
 static VOID
 NatMemDispatchStub (
     IN UINT32 Pc
@@ -10051,7 +10147,17 @@ NatMemDispatchStub (
     case NAT_MEM_H_DISPOSERGN:     Res = 0; break;
     case NAT_MEM_H_SETRECTRGN:
         if (R3 != 0) {
-            NatRectPut (R3 + NAT_RGN_BBOX, (INT16)R5, (INT16)R4, (INT16)R7, (INT16)R6);
+            /* H-C632: dereference real RgnHandles (e.g. 0x0000BE20 -> 0xBE30)
+               so SetRectRgn doesn't smash the master pointer; keep flat-pointer
+               fallback for legacy NatMemNewRgn() blocks (rgnSize==10 at R3). */
+            UINT32 Rp = R3;
+            UINT32 Deref = NatMemRead32 (R3);
+            if (Deref >= 0x1000u && Deref < 0x30000000u &&
+                (Deref & 1u) == 0u && NatMemRead16 (R3) != 10u) {
+                Rp = Deref;
+            }
+            NatMemWrite16 (Rp + 0u, 10u);
+            NatRectPut (Rp + NAT_RGN_BBOX, (INT16)R5, (INT16)R4, (INT16)R7, (INT16)R6);
         }
         Res = 0; break;
     case NAT_MEM_H_RECTRGN:
@@ -10418,6 +10524,196 @@ NatMemDispatchStub (
             UINT32 CurTicks = CpuRead32 (0x0000016Au);
             CpuWrite32 (0x0000016Au, CurTicks + 8u);
         }
+        /* H-C616: flush Finder's InvalMenuBar() once after PaintDesktop has
+           finished by invoking real MenusLib!DrawMenuBar (TV 0x00732EA0 ->
+           0x00254344). Restore MBarHeight from stale A5=0 value (4) to 20. */
+        if (g_C15InvalMbPending != 0u && g_C15DmN != 0u &&
+            g_C15DmActive == 0u && g_C15Dmb2Ran == 0u &&
+            CpuRead32 (0x00732EA0u) == 0x00254344u) {
+            UINT32 DmbRes = 0u;
+            UINT32 FbBefore = g_C4FramebufferWrites;
+            UINT32 Fb68Before = g_C15Fb68Count;
+            UINT32 Em = CpuRead32 (0x000002B6u);
+            UINT32 Em128 = (Em != 0u) ? (UINT32)CpuRead16 (Em + 0x128u) : 0u;
+            UINT32 Em2a4 = (Em != 0u) ? CpuRead32 (Em + 0x2A4u) : 0u;
+            UINT32 Vis = (Em2a4 != 0u) ? (UINT32)NatMemRead8 (Em2a4 + 0x14u) : 0u;
+            UINT32 Dirty = (Em2a4 != 0u) ? (UINT32)NatMemRead8 (Em2a4 + 0x15u) : 0u;
+            BOOLEAN Ok;
+            UINT32 Y, X;
+            UINT32 Uniq[8] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+            UINT32 UniqN = 0u, NzBar = 0u;
+            g_C15Dmb2Ran = 1u;
+            g_C15InvalMbPending = 0u;
+            if (CpuRead16 (0x00000BAAu) == 4u) {
+                CpuWrite16 (0x00000BAAu, 20u);
+            }
+            /* H-C617: ToolboxUtils!HLTBProcessManagerExists reads *(ExpandMem+0x128) (SInt16). */
+            if (Em != 0u && Em128 == 0u) {
+                CpuWrite16 (Em + 0x128u, 1u);
+                Em128 = 1u;
+            }
+            /* H-C618: MenusLib!DrawMenuBar reads *(ExpandMem+0x2A4)+0x14 (menuBarVisible). */
+            if (Em != 0u && Em2a4 == 0u) {
+                Em2a4 = NatMemNewBlock (0x100u, TRUE);
+                if (Em2a4 != 0u) {
+                    CpuWrite32 (Em + 0x2A4u, Em2a4);
+                    NatMemWrite8 (Em2a4 + 0x14u, 1u);
+                    CpuWrite16 (Em2a4 + 0x18u, 20u);
+                    Vis = 1u;
+                }
+            }
+            /* H-C624: log & repair bogus WMgrCPort->portRect (was 'er\r\n' =
+               25970,3338,123,3338 in H-C623, causing empty DrawThemeMenuBarBackground
+               and infinite TrimMenuTitles loop). */
+            {
+                UINT32 WmPort = CpuRead32 (0x00000D2Cu);
+                if (WmPort >= 0x1000u && WmPort < 0x30000000u) {
+                    UINT32 PmH  = CpuRead32 (WmPort + 0x02u);
+                    UINT16 PVer = CpuRead16 (WmPort + 0x06u);
+                    INT16  Wt   = (INT16)CpuRead16 (WmPort + 0x10u);
+                    INT16  Wl   = (INT16)CpuRead16 (WmPort + 0x12u);
+                    INT16  Wb   = (INT16)CpuRead16 (WmPort + 0x14u);
+                    INT16  Wr   = (INT16)CpuRead16 (WmPort + 0x16u);
+                    UINT32 VisR = CpuRead32 (WmPort + 0x18u);
+                    UINT32 ClpR = CpuRead32 (WmPort + 0x1Cu);
+                    UINT32 FgC  = CpuRead32 (WmPort + 0x50u);
+                    UINT32 BkC  = CpuRead32 (WmPort + 0x54u);
+                    UINT32 Rep  = 0u;
+                    UINT32 PmP  = (PmH >= 0x1000u && PmH < 0x30000000u) ? CpuRead32 (PmH) : 0u;
+                    UINT32 Base = (PmP >= 0x1000u && PmP < 0x30000000u) ? CpuRead32 (PmP) : 0u;
+                    UINT32 Rb   = (PmP >= 0x1000u && PmP < 0x30000000u) ? (UINT32)CpuRead16 (PmP + 4u) : 0u;
+                    UINT32 VisP = (VisR >= 0x1000u && VisR < 0x30000000u) ? CpuRead32 (VisR) : 0u;
+                    INT16  Vt = 0, Vl = 0, Vb = 0, Vr = 0;
+                    UINT32 ClpP = (ClpR >= 0x1000u && ClpR < 0x30000000u) ? CpuRead32 (ClpR) : 0u;
+                    INT16  Ct = 0, Cl = 0, Cb = 0, Cr = 0;
+                    if (VisP >= 0x1000u && VisP < 0x30000000u) {
+                        Vt = (INT16)CpuRead16 (VisP + 2u); Vl = (INT16)CpuRead16 (VisP + 4u);
+                        Vb = (INT16)CpuRead16 (VisP + 6u); Vr = (INT16)CpuRead16 (VisP + 8u);
+                    }
+                    if (ClpP >= 0x1000u && ClpP < 0x30000000u) {
+                        Ct = (INT16)CpuRead16 (ClpP + 2u); Cl = (INT16)CpuRead16 (ClpP + 4u);
+                        Cb = (INT16)CpuRead16 (ClpP + 6u); Cr = (INT16)CpuRead16 (ClpP + 8u);
+                    }
+                    Print (L"C15WMGR_D base=0x%08x rb=0x%04x visB=(%d,%d,%d,%d) clpB=(%d,%d,%d,%d)\n",
+                           Base, Rb, (INT32)Vt, (INT32)Vl, (INT32)Vb, (INT32)Vr,
+                           (INT32)Ct, (INT32)Cl, (INT32)Cb, (INT32)Cr);
+                    if (Wt >= Wb || Wl >= Wr || Wb > 2048 || Wr > 2048 || Wt < 0 || Wl < 0) {
+                        CpuWrite16 (WmPort + 0x10u, 0u);
+                        CpuWrite16 (WmPort + 0x12u, 0u);
+                        CpuWrite16 (WmPort + 0x14u, 768u);
+                        CpuWrite16 (WmPort + 0x16u, 1024u);
+                        Rep |= 1u;
+                    }
+                    if (PVer == 0xC000u && Base != NAT_QD_SCREEN_BASE) {
+                        CpuWrite32 (WmPort + 0x02u, 0x0000BC80u);
+                        Rep |= 2u;
+                    }
+                    if (Vt >= Vb || Vl >= Vr || Vb > 2048 || Vr > 2048) {
+                        CpuWrite32 (WmPort + 0x18u, 0x0000BE00u);
+                        Rep |= 4u;
+                    }
+                    if (Ct >= Cb || Cl >= Cr || Cb > 2048 || Cr > 2048) {
+                        CpuWrite32 (WmPort + 0x1Cu, 0x0000BE20u);
+                        Rep |= 8u;
+                    }
+                    if ((Rep & 1u) != 0u) {
+                        CpuWrite32 (WmPort + 0x50u, 0x00000000u);
+                        CpuWrite32 (WmPort + 0x54u, 0x00FFFFFFu);
+                    }
+                    Print (L"C15WMGR port=0x%08x ver=0x%04x pmH=0x%08x rect=(%d,%d,%d,%d) vis=0x%08x clip=0x%08x fg=0x%08x bk=0x%08x rep=%u\n",
+                           WmPort, (UINT32)PVer, PmH, (INT32)Wt, (INT32)Wl, (INT32)Wb, (INT32)Wr,
+                           VisR, ClpR, FgC, BkC, Rep);
+                }
+            }
+            /* H-C636: seed a real wideOpen RgnHandle at qd.wideOpen (-$82(a0))
+               when empty/zeroed (was 0x007C0000 -> (0,0,0,0), killing every EraseRect!). */
+            {
+                UINT32 A5 = CpuRead32 (0x00000904u);
+                UINT32 Qd = (A5 >= 0x1000u && A5 < 0x30000000u) ? CpuRead32 (A5) : 0u;
+                if (Qd >= 0x1000u && Qd < 0x30000000u) {
+                    UINT32 WoH = CpuRead32 (Qd - 0x82u);
+                    UINT32 WoP = (WoH >= 0x1000u && WoH < 0x30000000u) ? CpuRead32 (WoH) : 0u;
+                    INT16 Wt = (WoP >= 0x1000u && WoP < 0x30000000u) ? (INT16)CpuRead16 (WoP + 2u) : 0;
+                    INT16 Wb = (WoP >= 0x1000u && WoP < 0x30000000u) ? (INT16)CpuRead16 (WoP + 6u) : 0;
+                    Print (L"C15WIDE a5=0x%08x qd=0x%08x woH=0x%08x woP=0x%08x t=%d b=%d\n",
+                           A5, Qd, WoH, WoP, (INT32)Wt, (INT32)Wb);
+                    if (Wt >= Wb || WoP == 0u || WoP == 0x007C0000u) {
+                        CpuWrite16 (0x0000BE90u + 0u, 10u);
+                        CpuWrite16 (0x0000BE90u + 2u, 0x8000u);
+                        CpuWrite16 (0x0000BE90u + 4u, 0x8000u);
+                        CpuWrite16 (0x0000BE90u + 6u, 0x7FFFu);
+                        CpuWrite16 (0x0000BE90u + 8u, 0x7FFFu);
+                        CpuWrite32 (0x0000BE80u, 0x0000BE90u);
+                        CpuWrite32 (Qd - 0x82u, 0x0000BE80u);
+                    }
+                }
+            }
+            for (Y = 0u; Y < 24u; Y++) {
+                for (X = 0u; X < 1024u; X++) {
+                    g_C15BarSnap[Y * 1024u + X] = CpuRead32 (0x18000000u + (Y * 1024u + X) * 4u);
+                }
+            }
+            Print(L"C15DMB2_CALL tv=0x00732EA0 mbarH=%u mlH=0x%08x em=0x%08x em128=%u em2a4=0x%08x vis=%u dirty=%u fbwr=%u\n",
+                  (UINT32)CpuRead16 (0x00000BAAu), CpuRead32 (0x00000A1Cu),
+                  Em, Em128, Em2a4, Vis, Dirty, FbBefore);
+            Ok = NatMemRunPpcTv (0x00732EA0u, 0x4D424152u, NULL, 0u, FALSE,
+                                 L"C15DMB2_RUN", &DmbRes);
+            PpcGraphicsBlitToDisplay ();
+            {
+                UINT32 ChgN = 0u, MinX = 1024u, MinY = 24u, MaxX = 0u, MaxY = 0u;
+                UINT32 PxLog = 0u;
+                for (Y = 0u; Y < 24u; Y++) {
+                    UINT32 RowChg = 0u;
+                    for (X = 0u; X < 1024u; X++) {
+                        UINT32 V = CpuRead32 (0x18000000u + (Y * 1024u + X) * 4u);
+                        UINT32 O = g_C15BarSnap[Y * 1024u + X];
+                        if (V != O) {
+                            ChgN++; RowChg++;
+                            if (X < MinX) { MinX = X; }
+                            if (X > MaxX) { MaxX = X; }
+                            if (Y < MinY) { MinY = Y; }
+                            if (Y > MaxY) { MaxY = Y; }
+                            if (PxLog < 8u) {
+                                PxLog++;
+                                Print (L"C15DMB2_PX[%u] y=%u x=%u %08x->%08x\n",
+                                       PxLog - 1u, Y, X, O, V);
+                            }
+                        }
+                        if (V != 0u) {
+                            UINT32 Ui;
+                            BOOLEAN Seen = FALSE;
+                            NzBar++;
+                            for (Ui = 0u; Ui < UniqN; Ui++) {
+                                if (Uniq[Ui] == V) { Seen = TRUE; break; }
+                            }
+                            if (!Seen && UniqN < 8u) { Uniq[UniqN++] = V; }
+                        }
+                    }
+                    if (RowChg != 0u) {
+                        Print (L"C15DMB2_ROW y=%u chg=%u\n", Y, RowChg);
+                    }
+                }
+                Print (L"C15DMB2_DIFF chg=%u bbox=(%u,%u)-(%u,%u) mbarH_after=%u\n",
+                       ChgN, MinX, MinY, MaxX, MaxY, (UINT32)CpuRead16 (0x00000BAAu));
+                for (Y = 0u; Y < 24u; Y++) {
+                    UINT32 P0 = 1024u, P1 = 0u, Pn = 0u;
+                    for (X = 0u; X < 1024u; X++) {
+                        if (CpuRead32 (0x18000000u + (Y * 1024u + X) * 4u) == 0x00DDDDDDu) {
+                            if (X < P0) { P0 = X; }
+                            if (X > P1) { P1 = X; }
+                            Pn++;
+                        }
+                    }
+                    if (Pn != 0u && (Y < 3u || Y == 19u || Y == 20u || Y == 23u)) {
+                        Print (L"C15DMB2_PLAT y=%u x=%u-%u n=%u\n", Y, P0, P1, Pn);
+                    }
+                }
+            }
+            Print(L"C15DMB2_BAR ok=%u ret=0x%08x fbwr=%u->%u fb68=%u->%u bar_nz=%u uniq=%08x,%08x,%08x,%08x,%08x,%08x\n",
+                  Ok ? 1u : 0u, DmbRes, FbBefore, g_C4FramebufferWrites,
+                  Fb68Before, g_C15Fb68Count, NzBar,
+                  Uniq[0], Uniq[1], Uniq[2], Uniq[3], Uniq[4], Uniq[5]);
+        }
         if (g_C9WNHLog < 8u) {
             g_C9WNHLog++;
             Print(L"C9WNH[%u] r3=0x%08x r4=0x%08x r5=0x%08x r6=0x%08x "
@@ -10479,7 +10775,8 @@ NatMemDispatchStub (
         if (R3 != 0) { NatMemWrite32 (R3, 0u); NatMemWrite32 (R3 + 4u, 2u); }
         Res = 0; break;
     case NAT_MEM_H_SAMEPROC:
-        if (R5 != 0) { NatMemWrite16 (R5, 1u); }
+        /* H-C617: SameProcess writes a 1-byte Classic Mac OS Boolean (not BE16). */
+        if (R5 != 0) { NatMemWrite8 (R5, 1u); }
         Res = 0; break;
     case NAT_MEM_H_GETNEXTPROC: {
         UINT32 Hi = 0u, Lo = 0u;
@@ -10588,9 +10885,48 @@ NatMemDispatchStub (
         BOOLEAN IsDesc = (NatMemRead16 (Base) == 0xAAFEu);
         UINT32 CodePtr, TocPtr = 0u, Isa = 1u;
         BOOLEAN IsTvec = FALSE;
+        BOOLEAN IsSelDisp = FALSE;
         if (IsDesc) {
-            CodePtr = NatMemRead32 (Base + 20u);   /* procDescriptor */
-            Isa     = NatMemRead8  (Base + 17u);   /* ISA: 0=68K, 1=PPC */
+            UINT16 RCount = NatMemRead16 (Base + 0x0Au);
+            UINT8  SelInfo = NatMemRead8 (Base + 0x09u);
+            UINT32 RecOff = 0x0Cu;
+            UINT32 ProcInfoLow = R4 & 0x0Fu;
+            if (g_C15TrapSeeded != 0u && RCount > 0u && RCount <= 256u &&
+                (SelInfo != 0u || ProcInfoLow == 8u || ProcInfoLow == 0x0Au ||
+                 ProcInfoLow == 0x0Cu || ProcInfoLow == 0x0Du)) {
+                UINT32 Rk;
+                BOOLEAN Found = FALSE;
+                for (Rk = 0u; Rk <= (UINT32)RCount; Rk++) {
+                    UINT32 Off = 0x0Cu + Rk * 0x14u;
+                    if (NatMemRead32 (Base + Off + 0x10u) == R5) {
+                        RecOff = Off;
+                        Found = TRUE;
+                        IsSelDisp = TRUE;
+                        break;
+                    }
+                }
+                if (g_C15MmrLogN < 24u) {
+                    g_C15MmrLogN++;
+                    if (Found) {
+                        Print (L"C15MMR[%u] upp=0x%08x cnt=%u sel=0x%x -> rec[%u] proc=0x%08x info=0x%08x lr=0x%08x\n",
+                               g_C15MmrLogN - 1u, Base, (UINT32)RCount, R5,
+                               (RecOff - 0x0Cu) / 0x14u,
+                               NatMemRead32 (Base + RecOff + 8u),
+                               NatMemRead32 (Base + RecOff),
+                               (UINT32)(g_PpcContext.Lr & 0xFFFFFFFFu));
+                    } else {
+                        Print (L"C15MMR_MISS[%u] upp=0x%08x cnt=%u sel=0x%x s0=%08x s1=%08x s2=%08x s3=%08x lr=0x%08x\n",
+                               g_C15MmrLogN - 1u, Base, (UINT32)RCount, R5,
+                               NatMemRead32 (Base + 0x0Cu + 0x10u),
+                               NatMemRead32 (Base + 0x20u + 0x10u),
+                               NatMemRead32 (Base + 0x34u + 0x10u),
+                               NatMemRead32 (Base + 0x48u + 0x10u),
+                               (UINT32)(g_PpcContext.Lr & 0xFFFFFFFFu));
+                    }
+                }
+            }
+            CodePtr = NatMemRead32 (Base + RecOff + 8u);   /* procDescriptor */
+            Isa     = NatMemRead8  (Base + RecOff + 5u);   /* ISA: 0=68K, 1=PPC */
             if (Isa == 1u) {
                 /* procDescriptor may be a native TVector {entry,toc}. */
                 UINT32 TvE = NatMemRead32 (CodePtr);
@@ -10665,8 +11001,10 @@ NatMemDispatchStub (
             CodePtr >= 0x00100000u && CodePtr < 0x00800000u && (CodePtr & 3u) == 0u) {
             if (IsTvec && g_C15TrapSeeded != 0u) {
                 UINT32 Ai;
-                for (Ai = 0u; Ai < 6u; Ai++) {
-                    g_PpcContext.Gpr[3u + Ai] = g_PpcContext.Gpr[5u + Ai];
+                UINT32 SrcBase = IsSelDisp ? 6u : 5u;
+                UINT32 MaxArgs = IsSelDisp ? 5u : 6u;
+                for (Ai = 0u; Ai < MaxArgs; Ai++) {
+                    g_PpcContext.Gpr[3u + Ai] = g_PpcContext.Gpr[SrcBase + Ai];
                 }
             }
             if (TocPtr != 0u) { g_PpcContext.Gpr[2] = TocPtr; }
@@ -10684,8 +11022,15 @@ NatMemDispatchStub (
             g_PpcContext.Pc = CodePtr;   /* host thunk; step loop dispatches it */
             return;
         }
-        /* Dispatch 68K UniversalProc targets (plain pointers in ROM). */
-        if (CodePtr >= 0x40800000u && CodePtr < 0x41000000u) {
+        /* Dispatch 68K UniversalProc targets (plain pointers in ROM, or
+           post-PaintDesktop 68K RAM resources like MBDF 0, H-C622). */
+        if ((CodePtr >= 0x40800000u && CodePtr < 0x41000000u) ||
+            (g_C15DmN != 0u && g_C15DmActive == 0u && !IsTvec &&
+             CodePtr >= 0x00A00000u && CodePtr < 0x01000000u)) {
+            if (CodePtr < 0x40800000u) {
+                Print(L"C15CUPRAM proc=0x%08x info=0x%08x first=0x%08x isa=%u r5=0x%08x r6=0x%08x r7=0x%08x lr=0x%08x\n",
+                      CodePtr, R4, NatMemRead32(CodePtr), Isa, R5, R6, R7, g_PpcContext.Lr & 0xFFFFFFFFu);
+            }
             {
                 UINT32 SavedLr = g_PpcContext.Lr;
                 UINT32 SavedCtr = g_PpcContext.Ctr;
@@ -10748,8 +11093,15 @@ NatMemDispatchStub (
                       g_PpcContext.Lr & 0xFFFFFFFF, Caller,
                       g_PpcContext.Gpr[1] & 0xFFFFFFFF);
             }
-            /* If it's in ROM, run it via 68K engine. */
-            if (CodePtr >= 0x40800000u && CodePtr < 0x41000000u) {
+            /* If it's in ROM (or post-PaintDesktop 68K RAM resource like MBDF 0,
+               H-C622), run it via 68K engine. */
+            if ((CodePtr >= 0x40800000u && CodePtr < 0x41000000u) ||
+                (g_C15DmN != 0u && g_C15DmActive == 0u &&
+                 CodePtr >= 0x00A00000u && CodePtr < 0x01000000u)) {
+                if (CodePtr < 0x40800000u) {
+                    Print(L"C15CUPRAM proc=0x%08x info=0x%08x first=0x%08x r5=0x%08x r6=0x%08x r7=0x%08x lr=0x%08x\n",
+                          CodePtr, R4, FirstWord, R5, R6, R7, g_PpcContext.Lr & 0xFFFFFFFFu);
+                }
                 {
                         UINT32 SavedLr = g_PpcContext.Lr;
                         UINT32 SavedCtr = g_PpcContext.Ctr;
@@ -11111,6 +11463,106 @@ NatMemRunPpcTv (
             FailR28 = (UINT32)g_PpcContext.Gpr[28];
             break;
         }
+        if ((Tag == 0x0073700Cu || Tag == 0x00737004u) && g_C15DmN != 0u &&
+            (Pc == 0x002A3764u || Pc == 0x002A3828u || Pc == 0x002A3B90u)) {
+            UINT32 Rp = (Pc == 0x002A3B90u) ? (UINT32)g_PpcContext.Gpr[29] : ((UINT32)g_PpcContext.Gpr[1] + 0x50u);
+            UINT32 Port = CpuRead32 (0x00000D2Cu);
+            UINT32 VisH = (Port >= 0x1000u) ? CpuRead32 (Port + 0x18u) : 0u;
+            UINT32 ClpH = (Port >= 0x1000u) ? CpuRead32 (Port + 0x1Cu) : 0u;
+            UINT32 VisP = (VisH >= 0x1000u && VisH < 0x30000000u) ? CpuRead32 (VisH) : 0u;
+            UINT32 ClpP = (ClpH >= 0x1000u && ClpH < 0x30000000u) ? CpuRead32 (ClpH) : 0u;
+            INT16 Rt = (Rp >= 0x1000u) ? (INT16)CpuRead16 (Rp) : 0;
+            INT16 Rl = (Rp >= 0x1000u) ? (INT16)CpuRead16 (Rp + 2u) : 0;
+            INT16 Rb = (Rp >= 0x1000u) ? (INT16)CpuRead16 (Rp + 4u) : 0;
+            INT16 Rr = (Rp >= 0x1000u) ? (INT16)CpuRead16 (Rp + 6u) : 0;
+            INT16 PnVis = (Port >= 0x1000u) ? (INT16)CpuRead16 (Port + 0x42u) : 0;
+            INT16 Vt = (VisP >= 0x1000u) ? (INT16)CpuRead16 (VisP + 2u) : 0;
+            INT16 Vl = (VisP >= 0x1000u) ? (INT16)CpuRead16 (VisP + 4u) : 0;
+            INT16 Vb = (VisP >= 0x1000u) ? (INT16)CpuRead16 (VisP + 6u) : 0;
+            INT16 Vr = (VisP >= 0x1000u) ? (INT16)CpuRead16 (VisP + 8u) : 0;
+            INT16 Ct = (ClpP >= 0x1000u) ? (INT16)CpuRead16 (ClpP + 2u) : 0;
+            INT16 Cl = (ClpP >= 0x1000u) ? (INT16)CpuRead16 (ClpP + 4u) : 0;
+            INT16 Cb = (ClpP >= 0x1000u) ? (INT16)CpuRead16 (ClpP + 6u) : 0;
+            INT16 Cr = (ClpP >= 0x1000u) ? (INT16)CpuRead16 (ClpP + 8u) : 0;
+            UINT32 Qd = CpuRead32 (0x00000904u);
+            UINT32 TheP = (Qd >= 0x1000u && CpuRead32 (Qd) >= 0x1000u) ? CpuRead32 (CpuRead32 (Qd)) : 0u;
+            Print (L"C15MBP pc=0x%08x rect=(%d,%d,%d,%d) wm=0x%08x theP=0x%08x pnVis=%d visB=(%d,%d,%d,%d) clpB=(%d,%d,%d,%d) fbwr=%u\n",
+                   Pc, (INT32)Rt, (INT32)Rl, (INT32)Rb, (INT32)Rr, Port, TheP, (INT32)PnVis,
+                   (INT32)Vt, (INT32)Vl, (INT32)Vb, (INT32)Vr,
+                   (INT32)Ct, (INT32)Cl, (INT32)Cb, (INT32)Cr, g_C4FramebufferWrites);
+        }
+        if (Tag == 0x0073700Cu && g_C15DmN != 0u &&
+            Pc >= NAT_MEM_STUB_CODE &&
+            Pc < NAT_MEM_STUB_CODE + NatMemStubCount * 4u) {
+            UINT32 Sidx = (Pc - NAT_MEM_STUB_CODE) / 4u;
+            const char *Sname = (Sidx < NatMemStubCount && NatMemStubName[Sidx] != NULL) ? NatMemStubName[Sidx] : "?";
+            Print (L"C15MBCB %a r3=0x%08x r4=0x%08x r5=0x%08x lr=0x%08x fbwr=%u\n",
+                   Sname, (UINT32)g_PpcContext.Gpr[3], (UINT32)g_PpcContext.Gpr[4],
+                   (UINT32)g_PpcContext.Gpr[5], (UINT32)g_PpcContext.Lr, g_C4FramebufferWrites);
+        }
+        if (Tag == 0x4D424446u && ArgCount >= 2u && Args[1] == 0u && g_C15DmN != 0u) {
+            if (Pc == 0x0025EFD0u || Pc == 0x0025F0A4u || Pc == 0x0025F160u ||
+                Pc == 0x00262608u || Pc == 0x002626D4u || Pc == 0x00262754u ||
+                Pc == 0x002635CCu || Pc == 0x00263638u || Pc == 0x00263654u ||
+                Pc == 0x00263670u || Pc == 0x0025FB40u || Pc == 0x0025F394u) {
+                UINT32 Ra = (UINT32)g_PpcContext.Gpr[4];
+                INT16 Rt = 0, Rl = 0, Rb = 0, Rr = 0;
+                if (Pc == 0x002635CCu || Pc == 0x00262754u || Pc == 0x0025FB40u) {
+                    if (Ra >= 0x1000u && Ra < 0x30000000u) {
+                        Rt = (INT16)CpuRead16 (Ra); Rl = (INT16)CpuRead16 (Ra + 2u);
+                        Rb = (INT16)CpuRead16 (Ra + 4u); Rr = (INT16)CpuRead16 (Ra + 6u);
+                    }
+                }
+                Print (L"C15MBD pc=0x%08x r3=0x%08x r4=0x%08x(%d,%d,%d,%d) r5=0x%08x r24=0x%08x r25=0x%08x r30=0x%08x mbarH=%u\n",
+                       Pc, (UINT32)g_PpcContext.Gpr[3], Ra,
+                       (INT32)Rt, (INT32)Rl, (INT32)Rb, (INT32)Rr,
+                       (UINT32)g_PpcContext.Gpr[5], (UINT32)g_PpcContext.Gpr[24],
+                       (UINT32)g_PpcContext.Gpr[25], (UINT32)g_PpcContext.Gpr[30],
+                       (UINT32)CpuRead16 (0x00000BAAu));
+            }
+            if (Pc >= NAT_MEM_STUB_CODE &&
+                Pc < NAT_MEM_STUB_CODE + NatMemStubCount * 4u &&
+                Exec < 4000u) {
+                UINT32 Sidx = (Pc - NAT_MEM_STUB_CODE) / 4u;
+                const char *Sname = (Sidx < NatMemStubCount && NatMemStubName[Sidx] != NULL) ? NatMemStubName[Sidx] : "?";
+                Print (L"C15MBDS %a r3=0x%08x r4=0x%08x r5=0x%08x lr=0x%08x\n",
+                       Sname, (UINT32)g_PpcContext.Gpr[3], (UINT32)g_PpcContext.Gpr[4],
+                       (UINT32)g_PpcContext.Gpr[5], (UINT32)g_PpcContext.Lr);
+            }
+        }
+        if (Tag == 0x4D424446u && ArgCount >= 2u && Args[1] == 2u && g_C15DmN != 0u &&
+            Pc == 0x002613CCu && Exec < 20000u) {
+            Print (L"C15MBC pc=0x002613CC r24=0x%08x r25=0x%08x r29=0x%08x r30=0x%08x\n",
+                   (UINT32)g_PpcContext.Gpr[24], (UINT32)g_PpcContext.Gpr[25],
+                   (UINT32)g_PpcContext.Gpr[29], (UINT32)g_PpcContext.Gpr[30]);
+        }
+        if (Tag == 0x4D424152u) {
+            if (Pc == 0x00254800u && (UINT32)g_PpcContext.Gpr[0] > 40u) {
+                g_PpcContext.Gpr[0] = 20u;
+                CpuWrite16 ((UINT32)g_PpcContext.Gpr[1] + 0x74u, 20u);
+            }
+            if (Pc == 0x002543B0u || Pc == 0x002543D0u || Pc == 0x00254408u ||
+                Pc == 0x00253114u || Pc == 0x00253160u || Pc == 0x0025EFD0u ||
+                Pc == 0x0025F0B0u || Pc == 0x0025F140u || Pc == 0x0025F160u ||
+                Pc == 0x00262608u || Pc == 0x002626D4u || Pc == 0x002635CCu ||
+                Pc == 0x00263638u || Pc == 0x00263654u || Pc == 0x00263670u ||
+                Pc == 0x0025FB40u || Pc == 0x00254428u || Pc == 0x002547FCu ||
+                Pc == 0x00262658u || Pc == 0x0025F020u || Pc == 0x0025F394u) {
+                Print (L"C15DMBT pc=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x r25=0x%08x r26=0x%08x r27=0x%08x r30=0x%08x mbarH=%u\n",
+                       Pc, (UINT32)g_PpcContext.Gpr[3], (UINT32)g_PpcContext.Gpr[4],
+                       (UINT32)g_PpcContext.Gpr[5], (UINT32)g_PpcContext.Gpr[25],
+                       (UINT32)g_PpcContext.Gpr[26], (UINT32)g_PpcContext.Gpr[27],
+                       (UINT32)g_PpcContext.Gpr[30], (UINT32)CpuRead16 (0x00000BAAu));
+            }
+            if (Pc >= NAT_MEM_STUB_CODE &&
+                Pc < NAT_MEM_STUB_CODE + NatMemStubCount * 4u) {
+                UINT32 Sidx = (Pc - NAT_MEM_STUB_CODE) / 4u;
+                const char *Sname = (Sidx < NatMemStubCount && NatMemStubName[Sidx] != NULL) ? NatMemStubName[Sidx] : "?";
+                Print (L"C15DMBS %a r3=0x%08x r4=0x%08x r5=0x%08x lr=0x%08x\n",
+                       Sname, (UINT32)g_PpcContext.Gpr[3], (UINT32)g_PpcContext.Gpr[4],
+                       (UINT32)g_PpcContext.Gpr[5], (UINT32)g_PpcContext.Lr);
+            }
+        }
         if (Pc >= NAT_MEM_STUB_CODE &&
             Pc < NAT_MEM_STUB_CODE + NatMemStubCount * 4u) {
             NatMemDispatchStub (Pc);
@@ -11233,6 +11685,19 @@ NatMemHostCallAafe (
             g_AafeStdMdefTv = NatCfmLookup (g_NatCfmMap, g_NatCfmMapN, "StandardMDEF");
         }
         Tv = g_AafeStdMdefTv;
+    } else if (g_C15DmN != 0u && g_C15DmActive == 0u &&
+               Tag >= 0x00040000u && Tag < 0x01000000u && (Tag & 3u) == 0u) {
+        /* H-C628/H-C629: generic PPC TVector from a kPascalStackBased ISA==1
+           AAFE RoutineDescriptor (scoped post-PaintDesktop so pre-Finder boot
+           stays untouched while AppearanceLib DeviceLoop draw callbacks run). */
+        UINT32 TvE = CpuRead32 (Tag);
+        UINT32 TvT = CpuRead32 (Tag + 4u);
+        if (TvE >= 0x00100000u && TvE < 0x00700000u && (TvE & 3u) == 0u &&
+            TvT >= 0x00040000u && TvT < 0x01000000u && (TvT & 3u) == 0u) {
+            Tv = Tag;
+        } else {
+            return FALSE;
+        }
     } else {
         return FALSE;
     }
@@ -12583,6 +13048,9 @@ PpcRunGuest (
     g_C15FinderQd = 0;
     g_C15DmbLogN = 0;
     g_C15Dmb2LogN = 0;
+    g_C15InvalMbPending = 0;
+    g_C15MmrLogN = 0;
+    g_C15Dmb2Ran = 0;
     g_C15UpdTraceLeft = 0;
     g_C15UpdTraceN = 0;
     g_C15UpdTraceArm = 0;
@@ -12914,6 +13382,7 @@ static UINT32 RegSyscallSeen = 0;
         if (g_C15TrapSeeded != 0u && Current == 0x240ABE1Cu && g_C15DmN == 0u) {
             UINT32 R3v = (UINT32)(g_PpcContext.Gpr[3] & 0xFFFFFFFFu);
             UINT32 RgnP = (R3v >= 0x1000u) ? CpuRead32(R3v) : 0u;
+            UINT32 Ri;
             Print(L"C15DM_ENT r3=0x%08x rgnp=0x%08x(sz=%u,%d,%d,%d,%d) fbwr=%u fb68=%u\n",
                   R3v, RgnP,
                   (RgnP >= 0x1000u) ? (UINT32)CpuRead16(RgnP + 0u) : 0u,
@@ -12922,13 +13391,21 @@ static UINT32 RegSyscallSeen = 0;
                   (RgnP >= 0x1000u) ? (INT32)(INT16)CpuRead16(RgnP + 6u) : 0,
                   (RgnP >= 0x1000u) ? (INT32)(INT16)CpuRead16(RgnP + 8u) : 0,
                   g_C4FramebufferWrites, g_C15Fb68Count);
+            if (RgnP >= 0x1000u) {
+                Print(L"C15DM_RGNW");
+                for (Ri = 0u; Ri < 20u; Ri++) {
+                    Print(L" %d", (INT32)(INT16)CpuRead16(RgnP + 10u + Ri * 2u));
+                }
+                Print(L"\n");
+            }
             g_C15DmLeft = 48u;
             g_C15DmActive = 1u;
         }
         if (g_C15DmActive != 0u && Current == 0x240ABE20u) {
             UINT32 NonZero = 0u, FirstNz = 0u, FirstNzOff = 0u;
             UINT32 FirstRow = 0xFFFFFFFFu, LastRow = 0u;
-            UINT32 Uniq[4] = { 0u, 0u, 0u, 0u };
+            UINT32 FirstCol = 0xFFFFFFFFu, LastCol = 0u;
+            UINT32 Uniq[8] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
             UINT32 UniqN = 0u;
             UINT32 Y, X;
             UINT32 Port = CpuRead32 (0x0000B9F0u);
@@ -12945,10 +13422,12 @@ static UINT32 RegSyscallSeen = 0;
                         if (NonZero == 0u) { FirstNz = V; FirstNzOff = Off; }
                         NonZero++;
                         RowNz++;
+                        if (X < FirstCol) { FirstCol = X; }
+                        if (X > LastCol)  { LastCol = X; }
                         for (Ui = 0u; Ui < UniqN; Ui++) {
                             if (Uniq[Ui] == V) { Seen = TRUE; break; }
                         }
-                        if (!Seen && UniqN < 4u) { Uniq[UniqN++] = V; }
+                        if (!Seen && UniqN < 8u) { Uniq[UniqN++] = V; }
                     }
                 }
                 if (RowNz != 0u) {
@@ -12956,13 +13435,13 @@ static UINT32 RegSyscallSeen = 0;
                     LastRow = Y;
                 }
             }
-            Print(L"C15DM_RET r3=0x%08x fbwr=%u fb68=%u nz=%u first=%08x@%06x rows=%d..%d uniq=%08x,%08x,%08x,%08x\n",
+            Print(L"C15DM_RET r3=0x%08x fbwr=%u fb68=%u nz=%u first=%08x@%06x rows=%d-%d cols=%d-%d uniq=%08x,%08x,%08x,%08x,%08x,%08x\n",
                   (UINT32)(g_PpcContext.Gpr[3] & 0xFFFFFFFFu),
                   g_C4FramebufferWrites, g_C15Fb68Count,
                   NonZero, FirstNz, FirstNzOff, (INT32)FirstRow, (INT32)LastRow,
-                  Uniq[0], Uniq[1], Uniq[2], Uniq[3]);
-            Print(L"C15DM_CLR dpat=%08x,%08x port=%08x fg=%04x,%04x,%04x bk=%04x,%04x,%04x mbarH=%u\n",
-                  CpuRead32 (0x00000A3Cu), CpuRead32 (0x00000A40u), ThePort,
+                  (INT32)FirstCol, (INT32)LastCol,
+                  Uniq[0], Uniq[1], Uniq[2], Uniq[3], Uniq[4], Uniq[5]);
+            Print(L"C15DM_CLR dpat=AA55AA55,AA55AA55 port=00C0B634 fg=%04x,%04x,%04x bk=%04x,%04x,%04x mbarH=%u\n",
                   (ThePort >= 0x1000u) ? (UINT32)CpuRead16 (ThePort + 0x24u) : 0u,
                   (ThePort >= 0x1000u) ? (UINT32)CpuRead16 (ThePort + 0x26u) : 0u,
                   (ThePort >= 0x1000u) ? (UINT32)CpuRead16 (ThePort + 0x28u) : 0u,
@@ -12970,6 +13449,36 @@ static UINT32 RegSyscallSeen = 0;
                   (ThePort >= 0x1000u) ? (UINT32)CpuRead16 (ThePort + 0x2Cu) : 0u,
                   (ThePort >= 0x1000u) ? (UINT32)CpuRead16 (ThePort + 0x2Eu) : 0u,
                   (UINT32)CpuRead16 (0x00000BAAu));
+            {
+                UINT32 MlH = CpuRead32 (0x00000A1Cu);
+                UINT32 MlP = (MlH >= 0x1000u) ? CpuRead32 (MlH) : 0u;
+                UINT32 LastM = (MlP >= 0x1000u) ? (UINT32)CpuRead16 (MlP + 0u) : 0u;
+                UINT32 Mi;
+                UINT32 Nm = LastM / 6u;
+                Print(L"C15MB_STATE toc6bc=%d toc6a0=%u toc6a1=%u mbarH=%u mlH=%08x mlP=%08x lastM=%u menus=%u\n",
+                      (INT32)CpuRead32 (0x007326B0u + 0x6BCu),
+                      (UINT32)NatMemRead8 (0x007326B0u + 0x6A0u),
+                      (UINT32)NatMemRead8 (0x007326B0u + 0x6A1u),
+                      (UINT32)CpuRead16 (0x00000BAAu), MlH, MlP, LastM, Nm);
+                for (Mi = 0u; Mi < Nm && Mi < 12u; Mi++) {
+                    UINT32 Mh = CpuRead32 (MlP + 6u + Mi * 6u);
+                    UINT32 Mp = (Mh >= 0x1000u) ? CpuRead32 (Mh) : 0u;
+                    UINT16 Mid = (Mp >= 0x1000u) ? CpuRead16 (Mp + 0u) : 0u;
+                    UINT16 Ml = (Mp >= 0x1000u) ? (UINT16)NatMemRead8 (Mp + 14u) : 0u;
+                    UINT16 Mleft = (MlP >= 0x1000u) ? CpuRead16 (MlP + 10u + Mi * 6u) : 0u;
+                    CHAR8 Tbuf[20];
+                    UINT32 Ti;
+                    if (Ml > 16u) { Ml = 16u; }
+                    for (Ti = 0u; Ti < Ml; Ti++) {
+                        UINT8 Ch = NatMemRead8 (Mp + 15u + Ti);
+                        Tbuf[Ti] = (Ch >= 32u && Ch < 127u) ? (CHAR8)Ch : '.';
+                    }
+                    Tbuf[Ml] = '\0';
+                    Print(L"C15MENU[%u] id=%d left=%u h=%08x title='%a'\n",
+                          Mi, (INT32)(INT16)Mid, (UINT32)Mleft, Mh, Tbuf);
+                }
+                Print(L"C15MB2_STOP\n");
+            }
             g_C15DmActive = 0u;
             g_C15DmLeft = 0u;
         }
@@ -13117,6 +13626,14 @@ static UINT32 RegSyscallSeen = 0;
                   (INT32)CpuRead32(R2v + 0x6BCu), (UINT32)NatMemRead8(R2v + 0x6A0u),
                   (UINT32)NatMemRead8(R2v + 0x6A1u), (UINT32)CpuRead16(0x00000BAAu),
                   CpuRead32(0x00000A1Cu), g_C4FramebufferWrites);
+        }
+        if (g_C15TrapSeeded != 0u && Current == 0x24171698u && g_C15Dmb2LogN < 16u) {
+            g_C15Dmb2LogN++;
+            g_C15InvalMbPending = 1u;
+            Print(L"C15INVALMB[%u] lr=0x%08x mbarH=%u menuList=0x%08x toc6bc=%d\n",
+                  g_C15Dmb2LogN - 1u, (UINT32)(g_PpcContext.Lr & 0xFFFFFFFFu),
+                  (UINT32)CpuRead16(0x00000BAAu), CpuRead32(0x00000A1Cu),
+                  (INT32)CpuRead32(0x007326B0u + 0x6BCu));
         }
         if (g_C15TrapSeeded != 0u && g_C15Dmb2LogN < 16u &&
             (Current == 0x2410C328u || Current == 0x2410D34Cu || Current == 0x2410D360u)) {

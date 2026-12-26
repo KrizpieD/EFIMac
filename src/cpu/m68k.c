@@ -1294,23 +1294,25 @@ M68kExecuteALU_Dn_EA (
             else if (Size == M68K_SIZE_WORD) SrcVal &= 0xFFFF;
             Result = DstVal ^ SrcVal;
             M68kWriteEA (EaOpcode, Size, Result);
+        } else if (g_C15TrapSeeded != 0u) {
+            // H-C613: Motorola 68000 EOR opmodes 4/5/6 are ALWAYS Dn,<ea>.
+            // Previously this branch XORed into D[Dn] and never wrote <ea>,
+            // breaking RgnToMask (0x40882A3E eor.l d5,(a3)+) and PatExpand
+            // (0x40885AEE eor.b d7,d0).
+            Size = (Opmode == 4) ? M68K_SIZE_BYTE : (Opmode == 5) ? M68K_SIZE_WORD : M68K_SIZE_LONG;
+            DstVal = M68kReadEA (EaOpcode, Size);
+            SrcVal = g_M68kContext.D[Dn];
+            if (Size == M68K_SIZE_BYTE) SrcVal &= 0xFFu;
+            else if (Size == M68K_SIZE_WORD) SrcVal &= 0xFFFFu;
+            Result = DstVal ^ SrcVal;
+            M68kWriteEA (EaOpcode, Size, Result);
         } else {
-            // An,Dn (opmode 4-6): EOR to data register
+            // Pre-Finder legacy path (H-C536).
             Size = (Opmode == 4) ? M68K_SIZE_BYTE : (Opmode == 5) ? M68K_SIZE_WORD : M68K_SIZE_LONG;
             DstVal = g_M68kContext.D[Dn];
-            if (g_C15TrapSeeded != 0u) {
-                if (Size == M68K_SIZE_BYTE) DstVal &= 0xFFu;
-                else if (Size == M68K_SIZE_WORD) DstVal &= 0xFFFFu;
-            }
             SrcVal = M68kReadEA (EaOpcode, Size);
             Result = DstVal ^ SrcVal;
-            if (g_C15TrapSeeded != 0u) {
-                if (Size == M68K_SIZE_BYTE) g_M68kContext.D[Dn] = (g_M68kContext.D[Dn] & 0xFFFFFF00u) | (Result & 0xFFu);
-                else if (Size == M68K_SIZE_WORD) g_M68kContext.D[Dn] = (g_M68kContext.D[Dn] & 0xFFFF0000u) | (Result & 0xFFFFu);
-                else g_M68kContext.D[Dn] = Result;
-            } else {
-                g_M68kContext.D[Dn] = Result;
-            }
+            g_M68kContext.D[Dn] = Result;
         }
         M68kSetFlagsFromResult (Result, Size);
         M68kClearFlag (M68K_CCR_C);
@@ -4738,8 +4740,11 @@ M68kExecuteInstruction (
                        (UINT32)M68kReadWord (Sp + 10u));
             }
             UINT32 RetVal = 0u;
-            if ((ProcInfo & 0x0Fu) == 0u &&
-                (Tag == 0x4D424446u || Tag == 0x4D444546u)) {
+            UINT32 ProcDesc = M68kReadLong (Desc + 0x14u);
+            BOOLEAN IsKnownTag = (Tag == 0x4D424446u || Tag == 0x4D444546u);
+            BOOLEAN IsPpcTv = (Isa == 1u && ProcDesc >= 0x00040000u &&
+                               ProcDesc < 0x01000000u && (ProcDesc & 3u) == 0u);
+            if ((ProcInfo & 0x0Fu) == 0u && (IsKnownTag || IsPpcTv)) {
                 UINT32 ArgSz[12];
                 UINT32 Args[12];
                 UINT32 ArgCount = 0u;
@@ -4762,7 +4767,7 @@ M68kExecuteInstruction (
                         Args[Ai] = (UINT32)(INT32)(INT8)M68kReadByte (Sp + CurOff + 1u);
                     }
                 }
-                (void)NatMemHostCallAafe (Tag, ProcInfo, Args, ArgCount, &RetVal);
+                (void)NatMemHostCallAafe (IsKnownTag ? Tag : ProcDesc, ProcInfo, Args, ArgCount, &RetVal);
             }
             if ((ProcInfo & 0x0Fu) == 0u) {
                 if (ResBytes == 4u) { M68kWriteLong (Sp + 4u + ArgBytes, RetVal); }
