@@ -116,6 +116,7 @@ static UINT32 g_C15TgdWLog = 0;
 static UINT32 g_C15MLoopLog = 0;
 extern BOOLEAN NatMemHostOsTrap (UINT16 Opcode, UINT32 *D0, UINT32 *A0, UINT16 *MemErrOut);
 extern UINT32  NatMemHostGetResource (UINT32 Type, INT16 Id, UINT16 *ResErrOut);
+extern BOOLEAN NatMemHostCallAafe (UINT32 Tag, UINT32 ProcInfo, const UINT32 *Args, UINT32 ArgCount, UINT32 *ResOut);
 
 // One-shot post-memcpy single-step tracer (diagnostics)
 UINTN g_M68kDebugSteps = 0;
@@ -1297,9 +1298,19 @@ M68kExecuteALU_Dn_EA (
             // An,Dn (opmode 4-6): EOR to data register
             Size = (Opmode == 4) ? M68K_SIZE_BYTE : (Opmode == 5) ? M68K_SIZE_WORD : M68K_SIZE_LONG;
             DstVal = g_M68kContext.D[Dn];
+            if (g_C15TrapSeeded != 0u) {
+                if (Size == M68K_SIZE_BYTE) DstVal &= 0xFFu;
+                else if (Size == M68K_SIZE_WORD) DstVal &= 0xFFFFu;
+            }
             SrcVal = M68kReadEA (EaOpcode, Size);
             Result = DstVal ^ SrcVal;
-            g_M68kContext.D[Dn] = Result;
+            if (g_C15TrapSeeded != 0u) {
+                if (Size == M68K_SIZE_BYTE) g_M68kContext.D[Dn] = (g_M68kContext.D[Dn] & 0xFFFFFF00u) | (Result & 0xFFu);
+                else if (Size == M68K_SIZE_WORD) g_M68kContext.D[Dn] = (g_M68kContext.D[Dn] & 0xFFFF0000u) | (Result & 0xFFFFu);
+                else g_M68kContext.D[Dn] = Result;
+            } else {
+                g_M68kContext.D[Dn] = Result;
+            }
         }
         M68kSetFlagsFromResult (Result, Size);
         M68kClearFlag (M68K_CCR_C);
@@ -1321,6 +1332,10 @@ M68kExecuteALU_Dn_EA (
     }
     if (ToReg) {
         DstVal = g_M68kContext.D[Dn];
+        if (g_C15TrapSeeded != 0u) {
+            if (Size == M68K_SIZE_BYTE) DstVal &= 0xFFu;
+            else if (Size == M68K_SIZE_WORD) DstVal &= 0xFFFFu;
+        }
         SrcVal = M68kReadEA (EaOpcode, Size);
     } else {
         DstVal = M68kReadEA (EaOpcode, Size);
@@ -1356,7 +1371,13 @@ M68kExecuteALU_Dn_EA (
     }
 
     if (ToReg) {
-        g_M68kContext.D[Dn] = Result;
+        if (g_C15TrapSeeded != 0u) {
+            if (Size == M68K_SIZE_BYTE) g_M68kContext.D[Dn] = (g_M68kContext.D[Dn] & 0xFFFFFF00u) | (Result & 0xFFu);
+            else if (Size == M68K_SIZE_WORD) g_M68kContext.D[Dn] = (g_M68kContext.D[Dn] & 0xFFFF0000u) | (Result & 0xFFFFu);
+            else g_M68kContext.D[Dn] = Result;
+        } else {
+            g_M68kContext.D[Dn] = Result;
+        }
     } else {
         M68kWriteEA (EaOpcode, Size, Result);
     }
@@ -4716,14 +4737,41 @@ M68kExecuteInstruction (
                        (UINT32)M68kReadWord (Sp + 8u),
                        (UINT32)M68kReadWord (Sp + 10u));
             }
+            UINT32 RetVal = 0u;
+            if ((ProcInfo & 0x0Fu) == 0u &&
+                (Tag == 0x4D424446u || Tag == 0x4D444546u)) {
+                UINT32 ArgSz[12];
+                UINT32 Args[12];
+                UINT32 ArgCount = 0u;
+                UINT32 CurOff = 4u + ArgBytes;
+                UINT32 Ai;
+                for (Shift = 6u; Shift <= 28u && ArgCount < 12u; Shift += 2u) {
+                    UINT32 Code = (ProcInfo >> Shift) & 3u;
+                    if (Code == 0u) { break; }
+                    ArgSz[ArgCount++] = Code;
+                }
+                for (Ai = 0u; Ai < ArgCount; Ai++) {
+                    UINT32 Code = ArgSz[Ai];
+                    UINT32 SzBytes = (Code == 3u) ? 4u : 2u;
+                    CurOff -= SzBytes;
+                    if (Code == 3u) {
+                        Args[Ai] = M68kReadLong (Sp + CurOff);
+                    } else if (Code == 2u) {
+                        Args[Ai] = (UINT32)(INT32)(INT16)M68kReadWord (Sp + CurOff);
+                    } else {
+                        Args[Ai] = (UINT32)(INT32)(INT8)M68kReadByte (Sp + CurOff + 1u);
+                    }
+                }
+                (void)NatMemHostCallAafe (Tag, ProcInfo, Args, ArgCount, &RetVal);
+            }
             if ((ProcInfo & 0x0Fu) == 0u) {
-                if (ResBytes == 4u) { M68kWriteLong (Sp + 4u + ArgBytes, 0u); }
-                else if (ResBytes == 2u) { M68kWriteWord (Sp + 4u + ArgBytes, 0u); }
+                if (ResBytes == 4u) { M68kWriteLong (Sp + 4u + ArgBytes, RetVal); }
+                else if (ResBytes == 2u) { M68kWriteWord (Sp + 4u + ArgBytes, (UINT16)RetVal); }
                 M68kWriteAn (7, Sp + 4u + ArgBytes);
             } else {
                 M68kWriteAn (7, Sp + 4u);
             }
-            g_M68kContext.D[0] = 0u;
+            g_M68kContext.D[0] = RetVal;
             g_M68kContext.PC = RetPc;
             break;
         }
@@ -5042,7 +5090,8 @@ M68kExecuteInstruction (
         // AND/EXG/MULU/MULS/ABCD
         UINT8 SubBits = (Opcode >> 6) & 7;
         UINT8 ExgMode = (Opcode >> 3) & 0x1F;
-        if (ExgMode == 8 || ExgMode == 9 || ExgMode == 17) {
+        if ((ExgMode == 8 || ExgMode == 9 || ExgMode == 17) &&
+            (g_C15TrapSeeded == 0u || (Opcode & 0x0100u) != 0u)) {
             // EXG (opmode in bits 7-3: 01000 D/D, 01001 A/A, 10001 D/A).
             // Must be tested before the SubBits buckets: the D/A form has
             // bits8-6 == 7 which collides with MULS, and A/A collides
