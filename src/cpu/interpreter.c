@@ -9036,6 +9036,11 @@ NatCupRun68k (
     UINT32 DmStep = 0u;
     UINT32 BltLog = 0u;
     BOOLEAN PatLogged = FALSE;
+    BOOLEAN W8CWatch = (BOOLEAN)(g_C15Dmb2Active != 0u && CodePtr == 0x40873E9Cu && g_C15TxLog == 17u);
+    UINT32  W8CN = 0u;
+    UINT32  W8CPrev = W8CWatch ? M68kReadLong (0x00FCB88Cu) : 0u;
+    UINT32  W8CPc = 0u;
+    UINT16  W8COp = 0u;
     if (TraceDm) {
         UINT32 Em = M68kReadLong (0x02B6u);
         Print (L"C15DM68_ENT [07B0]=0x%08x [0CD8]=0x%08x [020B]=0x%02x [AA12]=0x%08x "
@@ -9235,12 +9240,20 @@ NatCupRun68k (
         if (g_C15Dmb2Active != 0u &&
             (CodePtr == 0x40873ED0u || CodePtr == 0x40873E9Cu)) {
             UINT32 MPc = g_M68kContext.PC & 0xFFFFFFFFu;
+            if (W8CWatch && W8CN < 16u) {
+                W8CPc = MPc;
+                W8COp = M68kReadWord (MPc);
+                WildPc[WildIdx & 63u] = MPc;
+                WildOp[WildIdx & 63u] = W8COp;
+                WildIdx++;
+                WildCnt++;
+            }
             if (MPc == 0x40873F92u) {
                 UINT32 OutP = g_M68kContext.A[1] & 0xFFFFFFFFu;
                 UINT32 InP  = (g_M68kContext.A[6] & 0xFFFFFFFFu) - 0x10u;
                 UINT32 Num  = (OutP >= 0x100u && OutP < 0x30000000u) ? M68kReadLong (OutP + 0x12u) : 0u;
                 UINT32 Den  = (OutP >= 0x100u && OutP < 0x30000000u) ? M68kReadLong (OutP + 0x16u) : 0u;
-                if (g_C15SwLog < 8u) {
+                if (g_C15SwLog < 8u || (g_C15TxLog >= 16u && g_C15TxLog <= 26u)) {
                     UINT16 ErrN = (OutP >= 0x100u && OutP < 0x30000000u) ? M68kReadWord (OutP + 0u) : 0xFFFFu;
                     UINT32 Fh   = (OutP >= 0x100u && OutP < 0x30000000u) ? M68kReadLong (OutP + 2u) : 0u;
                     UINT32 Asc  = (OutP >= 0x100u && OutP < 0x30000000u) ? (UINT32)M68kReadByte (OutP + 0x0Du) : 0u;
@@ -9249,20 +9262,54 @@ NatCupRun68k (
                     UINT16 Fam  = (InP >= 0x100u && InP < 0x30000000u) ? M68kReadWord (InP + 0u) : 0xFFFFu;
                     UINT16 Siz  = (InP >= 0x100u && InP < 0x30000000u) ? M68kReadWord (InP + 2u) : 0xFFFFu;
                     UINT32 Face = (InP >= 0x100u && InP < 0x30000000u) ? (UINT32)M68kReadByte (InP + 4u) : 0u;
-                    Print (L"C15FMO[%u] in=(fam=%u siz=%u face=%u) out=0x%08x err=%d fh=0x%08x asc=%u dsc=%u wm=%u num=%08x den=%08x\n",
-                           g_C15SwLog, (UINT32)Fam, (UINT32)Siz, Face, OutP, (INT32)(INT16)ErrN, Fh, Asc, Dsc, Wm, Num, Den);
+                    Print (L"C15FMO[%u] tx=%u in=(fam=%u siz=%u face=%u) out=0x%08x err=%d fh=0x%08x asc=%u dsc=%u wm=%u num=%08x den=%08x\n",
+                           g_C15SwLog, g_C15TxLog, (UINT32)Fam, (UINT32)Siz, Face, OutP, (INT32)(INT16)ErrN, Fh, Asc, Dsc, Wm, Num, Den);
+                    if ((g_C15TxLog == 17u || g_C15TxLog == 18u) && Fh >= 0x1000u && Fh < 0x30000000u) {
+                        UINT32 Fp = M68kReadLong (Fh);
+                        Print (L"C15FLM tx=%u sysFam=%u sysSiz=%u apId=%u lastFond=%08x romF0=%08x wlh=%08x fRec=%08x\n",
+                               g_C15TxLog, (UINT32)M68kReadWord (0x0BA6u), (UINT32)M68kReadWord (0x0BA8u),
+                               (UINT32)M68kReadWord (0x0984u), M68kReadLong (0x0BC2u),
+                               M68kReadLong (0x0980u), M68kReadLong (0x0D32u), Fp);
+                        if (Fp >= 0x1000u && Fp < 0x30000000u) {
+                            UINT32 Ft = M68kReadWord (Fp + 0x00u);
+                            UINT32 Fc = M68kReadWord (Fp + 0x02u);
+                            UINT32 Lc = M68kReadWord (Fp + 0x04u);
+                            UINT32 Fwm = M68kReadWord (Fp + 0x06u);
+                            UINT32 Frw = M68kReadWord (Fp + 0x0Cu);
+                            UINT32 Frh = M68kReadWord (Fp + 0x0Eu);
+                            UINT32 Ow = M68kReadWord (Fp + 0x10u);
+                            UINT32 Fasc = M68kReadWord (Fp + 0x12u);
+                            UINT32 Fdsc = M68kReadWord (Fp + 0x14u);
+                            UINT32 Rw = M68kReadWord (Fp + 0x18u);
+                            Print (L"C15FREC tx=%u type=%04x ch=%u..%u wm=%u fR=(%u,%u) asc=%u dsc=%u owT=%u rowW=%u\n",
+                                   g_C15TxLog, Ft, Fc, Lc, Fwm, Frw, Frh, Fasc, Fdsc, Ow, Rw);
+                            if (g_C15TxLog == 17u && Fc <= 'F' && Lc >= 'l') {
+                                UINT32 LocBase = Fp + 0x1Au + Rw * Frh * 2u;
+                                UINT32 OwBase = Fp + 0x10u + Ow * 2u;
+                                static const UINT8 Chs[4] = { 'F', 'i', 'l', 'e' };
+                                UINT32 Ci;
+                                for (Ci = 0u; Ci < 4u; Ci++) {
+                                    UINT32 Idx = (UINT32)Chs[Ci] - Fc;
+                                    UINT32 L0 = M68kReadWord (LocBase + Idx * 2u);
+                                    UINT32 L1 = M68kReadWord (LocBase + (Idx + 1u) * 2u);
+                                    UINT32 OwE = M68kReadWord (OwBase + Idx * 2u);
+                                    Print (L"C15CH '%c' loc=%u..%u ow=%04x\n", (CHAR8)Chs[Ci], L0, L1, OwE);
+                                }
+                            }
+                        }
+                    }
                 }
                 if (OutP >= 0x100u && OutP < 0x30000000u && (Num & 0xFFFFu) == 0u) {
                     M68kWriteLong (OutP + 0x12u, 0x00010001u);
                     M68kWriteLong (OutP + 0x16u, 0x00010001u);
                 }
-            } else if (MPc == 0x40873F2Cu && g_C15SwLog < 8u) {
+            } else if (MPc == 0x40873F2Cu && (g_C15SwLog < 8u || (g_C15TxLog >= 16u && g_C15TxLog <= 26u))) {
                 UINT32 Sp = g_M68kContext.Supervisor ? g_M68kContext.SSP : g_M68kContext.A[7];
-                Print (L"C15SW_RET[%u] w=%d\n", g_C15SwLog, (INT32)(INT16)M68kReadWord (Sp));
-            } else if (MPc == 0x40873F2Eu && g_C15SwLog < 8u) {
+                Print (L"C15SW_RET[%u] tx=%u w=%d\n", g_C15SwLog, g_C15TxLog, (INT32)(INT16)M68kReadWord (Sp));
+            } else if (MPc == 0x40873F2Eu && (g_C15SwLog < 8u || (g_C15TxLog >= 16u && g_C15TxLog <= 26u))) {
                 UINT32 A6 = g_M68kContext.A[6] & 0xFFFFFFFFu;
-                Print (L"C15SW_SCL[%u] d1=%u num=%08x den=%08x\n",
-                       g_C15SwLog, g_M68kContext.D[1] & 0xFFFFu,
+                Print (L"C15SW_SCL[%u] tx=%u d1=%u num=%08x den=%08x\n",
+                       g_C15SwLog, g_C15TxLog, g_M68kContext.D[1] & 0xFFFFu,
                        M68kReadLong (A6 - 0x0Cu), M68kReadLong (A6 - 0x10u));
                 g_C15SwLog++;
             }
@@ -9328,6 +9375,26 @@ NatCupRun68k (
                                        (g_C15Dmb2Active != 0u && (CodePtr == 0x40873ED0u || CodePtr == 0x40873E9Cu)) ||
                                        (g_C15DmN != 0u && CodePtr == 0x40877200u && Executed < 400u)) ? 1u :
                                       (TraceDm ? 256u : 8u));
+        }
+        if (W8CWatch && W8CN < 16u) {
+            UINT32 Cur = M68kReadLong (0x00FCB88Cu);
+            if (Cur != W8CPrev) {
+                W8CN++;
+                Print (L"C15W8C[%u] pc=%08x op=%04x %08x->%08x d0=%08x d1=%08x d2=%08x d3=%08x a0=%08x a1=%08x a2=%08x a3=%08x\n",
+                       W8CN - 1u, W8CPc, (UINT32)W8COp, W8CPrev, Cur,
+                       g_M68kContext.D[0], g_M68kContext.D[1], g_M68kContext.D[2], g_M68kContext.D[3],
+                       g_M68kContext.A[0], g_M68kContext.A[1], g_M68kContext.A[2], g_M68kContext.A[3]);
+                if (W8CN == 1u) {
+                    UINT32 K, N = (WildCnt < 24u) ? WildCnt : 24u;
+                    Print (L"C15W8C_R");
+                    for (K = 0u; K < N; K++) {
+                        UINT32 Slot = (WildIdx + 64u - N + K) & 63u;
+                        Print (L" %08x/%04x", WildPc[Slot], (UINT32)WildOp[Slot]);
+                    }
+                    Print (L"\n");
+                }
+                W8CPrev = Cur;
+            }
         }
         if (g_M68kContext.Stopped &&
             g_M68kContext.PC >= Sentinel &&
@@ -10831,14 +10898,23 @@ NatMemDispatchStub (
             Print(L"C15DMB2_CALL tv=0x00732EA0 mbarH=%u mlH=0x%08x em=0x%08x em128=%u em2a4=0x%08x vis=%u dirty=%u fbwr=%u\n",
                   (UINT32)CpuRead16 (0x00000BAAu), CpuRead32 (0x00000A1Cu),
                   Em, Em128, Em2a4, Vis, Dirty, FbBefore);
-            g_C15Dmb2Active = 1u;
-            Ok = NatMemRunPpcTv (0x00732EA0u, 0x4D424152u, NULL, 0u, FALSE,
-                                 L"C15DMB2_RUN", &DmbRes);
-            /* H-C645: invoke DrawMenuBar a second time now that mbCalc
-               naturally updated MenuList.lastRight (was stale -4 on call 1). */
-            Ok = NatMemRunPpcTv (0x00732EA0u, 0x4D424152u, NULL, 0u, FALSE,
-                                 L"C15DMB2_RUN2", &DmbRes);
-            g_C15Dmb2Active = 0u;
+            {
+                /* H-C670: temporarily set SMgrGlobals (*(0x0BA0)) = -1 (0xFFFFFFFF)
+                   during DrawMenuBar so FFC68714 (cmpa.w #-1, a2) skips treating
+                   NULL (0x00000000) as SMgrRecord and smashing [0004..0060]/_GetFontInfo. */
+                UINT32 OldSmgr = CpuRead32 (0x00000BA0u);
+                Print (L"C15SMGR old=0x%08x -> 0xFFFFFFFF\n", OldSmgr);
+                CpuWrite32 (0x00000BA0u, 0xFFFFFFFFu);
+                g_C15Dmb2Active = 1u;
+                Ok = NatMemRunPpcTv (0x00732EA0u, 0x4D424152u, NULL, 0u, FALSE,
+                                     L"C15DMB2_RUN", &DmbRes);
+                /* H-C645: invoke DrawMenuBar a second time now that mbCalc
+                   naturally updated MenuList.lastRight (was stale -4 on call 1). */
+                Ok = NatMemRunPpcTv (0x00732EA0u, 0x4D424152u, NULL, 0u, FALSE,
+                                     L"C15DMB2_RUN2", &DmbRes);
+                g_C15Dmb2Active = 0u;
+                CpuWrite32 (0x00000BA0u, OldSmgr);
+            }
             PpcGraphicsBlitToDisplay ();
             {
                 UINT32 ChgN = 0u, MinX = 1024u, MinY = 24u, MaxX = 0u, MaxY = 0u;
@@ -10908,7 +10984,7 @@ NatMemDispatchStub (
                     }
                 }
                 {
-                    UINT32 BlkN = 0u, Bx0 = 1024u, By0 = 24u, Bx1 = 0u, By1 = 0u;
+                    UINT32 BlkN = 0u, WhtN = 0u, Bx0 = 1024u, By0 = 24u, Bx1 = 0u, By1 = 0u;
                     UINT32 MlH2 = CpuRead32 (0x00000A1Cu);
                     UINT32 MlP2 = (MlH2 >= 0x1000u) ? CpuRead32 (MlH2) : 0u;
                     UINT32 LastM2 = (MlP2 >= 0x1000u) ? (UINT32)CpuRead16 (MlP2) : 0u;
@@ -10916,9 +10992,10 @@ NatMemDispatchStub (
                     UINT32 Nm2 = LastM2 / 6u, Mi2;
                     for (Y = 2u; Y < 18u; Y++) {
                         for (X = 1u; X < 1023u; X++) {
-                            UINT32 Pv = CpuRead32 (0x18000000u + (Y * 1024u + X) * 4u) & 0xFFFFFFu;
-                            if (Pv != 0xDDDDDDu && Pv != 0xFFFFFFu && Pv != 0x999999u) {
+                            UINT32 Pv = CpuRead32 (0x18000000u + (Y * 1024u + X) * 4u);
+                            if (Pv != 0x00DDDDDDu && Pv != 0x00FFFFFFu && Pv != 0x00999999u) {
                                 BlkN++;
+                                if (Pv == 0xFFFFFFFFu) { WhtN++; }
                                 if (X < Bx0) { Bx0 = X; }
                                 if (X > Bx1) { Bx1 = X; }
                                 if (Y < By0) { By0 = Y; }
@@ -10926,23 +11003,26 @@ NatMemDispatchStub (
                             }
                         }
                     }
-                    Print (L"C15MTEXT ink=%u bbox=(%u,%u)-(%u,%u) menus=%u lastM=%u lastR=%d\n",
-                           BlkN, Bx0, By0, Bx1, By1, Nm2, LastM2, LastR2);
+                    Print (L"C15MTEXT ink=%u whiteFF=%u bbox=(%u,%u)-(%u,%u) menus=%u lastM=%u lastR=%d\n",
+                           BlkN, WhtN, Bx0, By0, Bx1, By1, Nm2, LastM2, LastR2);
                     if (BlkN > 0u) {
-                        UINT32 Ay, Ax;
-                        UINT32 Ax0 = (Bx0 > 2u) ? (Bx0 - 2u) : 0u;
-                        UINT32 Ax1 = (Bx1 + 4u < 1024u) ? (Bx1 + 4u) : 1024u;
-                        if (Ax1 - Ax0 > 120u) { Ax1 = Ax0 + 120u; }
-                        Print (L"C15BAR_ASCII x=%u-%u\n", Ax0, Ax1 - 1u);
-                        for (Ay = 2u; Ay < 18u; Ay++) {
-                            CHAR8 Row[128];
-                            UINT32 Rn = 0u;
-                            for (Ax = Ax0; Ax < Ax1 && Rn < 120u; Ax++) {
-                                UINT32 Pv = CpuRead32 (0x18000000u + (Ay * 1024u + Ax) * 4u) & 0xFFFFFFu;
-                                Row[Rn++] = (Pv != 0xDDDDDDu && Pv != 0xFFFFFFu && Pv != 0x999999u) ? '#' : '.';
+                        UINT32 Ay, Ax, Band;
+                        for (Band = 0u; Band < 2u; Band++) {
+                            UINT32 Ax0 = (Band == 0u) ? 40u : 160u;
+                            UINT32 Ax1 = Ax0 + 120u;
+                            Print (L"C15BAR_ASCII x=%u-%u\n", Ax0, Ax1 - 1u);
+                            for (Ay = 2u; Ay < 12u; Ay++) {
+                                CHAR8 Row[128];
+                                UINT32 Rn = 0u;
+                                for (Ax = Ax0; Ax < Ax1 && Rn < 120u; Ax++) {
+                                    UINT32 Pv = CpuRead32 (0x18000000u + (Ay * 1024u + Ax) * 4u);
+                                    Row[Rn++] = (Pv == 0xFFFFFFFFu) ? 'W' :
+                                                (Pv == 0x00000000u) ? '#' :
+                                                (Pv != 0x00DDDDDDu && Pv != 0x00FFFFFFu && Pv != 0x00999999u) ? 'g' : '_';
+                                }
+                                Row[Rn] = '\0';
+                                Print (L"C15ASC y=%02u %a\n", Ay, Row);
                             }
-                            Row[Rn] = '\0';
-                            Print (L"C15ASC y=%02u %a\n", Ay, Row);
                         }
                     }
                     for (Mi2 = 0u; Mi2 < Nm2 && Mi2 < 10u; Mi2++) {
@@ -11322,7 +11402,33 @@ NatMemDispatchStub (
                 }
                 {
                     UINT32 TxFb0 = g_C4FramebufferWrites;
+                    UINT32 SavedMem0 = 0u;
+                    BOOLEAN ZeroMem0 = (BOOLEAN)(g_C15Dmb2Active != 0u && CodePtr == 0x40873E9Cu &&
+                                                 R5 >= 0x1000u && R5 < 0x30000000u && NatMemRead8 (R5) != 0u);
+                    if (g_C15Dmb2Active != 0u && g_C15TxLog < 32u && CodePtr == 0x40873E9Cu) {
+                        UINT32 Tp0 = CpuRead32 (0x00000D2Cu);
+                        if (Tp0 >= 0x1000u && Tp0 < 0x30000000u) {
+                            Print (L"C15TX_CLR[%u] tp=%08x ver=%04x fnt=%u face=%04x mode=%04x siz=%u fg=%08x bk=%08x rgbF=%04x,%04x,%04x rgbB=%04x,%04x,%04x\n",
+                                   g_C15TxLog, Tp0, (UINT32)CpuRead16 (Tp0 + 6u),
+                                   (UINT32)CpuRead16 (Tp0 + 0x44u), (UINT32)CpuRead16 (Tp0 + 0x46u),
+                                   (UINT32)CpuRead16 (Tp0 + 0x48u), (UINT32)CpuRead16 (Tp0 + 0x4Au),
+                                   CpuRead32 (Tp0 + 0x50u), CpuRead32 (Tp0 + 0x54u),
+                                   (UINT32)CpuRead16 (Tp0 + 0x24u), (UINT32)CpuRead16 (Tp0 + 0x26u), (UINT32)CpuRead16 (Tp0 + 0x28u),
+                                   (UINT32)CpuRead16 (Tp0 + 0x2Au), (UINT32)CpuRead16 (Tp0 + 0x2Cu), (UINT32)CpuRead16 (Tp0 + 0x2Eu));
+                        }
+                    }
+                    if (ZeroMem0) {
+                        SavedMem0 = CpuRead32 (0x00000000u);
+                        CpuWrite32 (0x00000000u, 0u);
+                    }
                     Res = NatCupRun68k (CodePtr, R4);
+                    if (ZeroMem0) {
+                        UINT32 AfterMem0 = CpuRead32 (0x00000000u);
+                        if (AfterMem0 != 0u) {
+                            Print (L"C15MEM0_W tx=%u saved=%08x after=%08x\n", g_C15TxLog, SavedMem0, AfterMem0);
+                        }
+                        CpuWrite32 (0x00000000u, SavedMem0);
+                    }
                     if (g_C15Dmb2Active != 0u && g_C15TxLog < 32u &&
                         (CodePtr == 0x40873E9Cu || CodePtr == 0x40873EAEu || CodePtr == 0x40873ED0u)) {
                         UINT32 Tp = CpuRead32 (0x00000D2Cu);
@@ -11342,6 +11448,15 @@ NatMemDispatchStub (
                         }
                         Sbuf[Sl] = '\0';
                         g_C15TxLog++;
+                        {
+                            UINT32 MlH3 = CpuRead32 (0x00000A1Cu);
+                            UINT32 MlP3 = (MlH3 >= 0x1000u && MlH3 < 0x30000000u) ? CpuRead32 (MlH3) : 0u;
+                            if (g_C15TxLog >= 16u && g_C15TxLog <= 20u && MlP3 >= 0x1000u) {
+                                Print (L"C15MENU_SZ tx=%u lastM=%u lastR=%d\n",
+                                       g_C15TxLog - 1u, (UINT32)CpuRead16 (MlP3),
+                                       (INT32)(INT16)CpuRead16 (MlP3 + 2u));
+                            }
+                        }
                         Print (L"C15TX[%u] fn=%a ret=%u fnt=%u siz=%u pen=(%d,%d) fb=%u->%u r4=%08x r5=%08x r6=%08x lr=%08x str='%a'\n",
                                g_C15TxLog - 1u,
                                (CodePtr == 0x40873E9Cu) ? "DrawStr" : (CodePtr == 0x40873EAEu) ? "DrawTxt" : "StrW",
@@ -11434,7 +11549,33 @@ NatMemDispatchStub (
                         }
                         {
                     UINT32 TxFb0 = g_C4FramebufferWrites;
+                    UINT32 SavedMem0 = 0u;
+                    BOOLEAN ZeroMem0 = (BOOLEAN)(g_C15Dmb2Active != 0u && CodePtr == 0x40873E9Cu &&
+                                                 R5 >= 0x1000u && R5 < 0x30000000u && NatMemRead8 (R5) != 0u);
+                    if (g_C15Dmb2Active != 0u && g_C15TxLog < 32u && CodePtr == 0x40873E9Cu) {
+                        UINT32 Tp0 = CpuRead32 (0x00000D2Cu);
+                        if (Tp0 >= 0x1000u && Tp0 < 0x30000000u) {
+                            Print (L"C15TX_CLR[%u] tp=%08x ver=%04x fnt=%u face=%04x mode=%04x siz=%u fg=%08x bk=%08x rgbF=%04x,%04x,%04x rgbB=%04x,%04x,%04x\n",
+                                   g_C15TxLog, Tp0, (UINT32)CpuRead16 (Tp0 + 6u),
+                                   (UINT32)CpuRead16 (Tp0 + 0x44u), (UINT32)CpuRead16 (Tp0 + 0x46u),
+                                   (UINT32)CpuRead16 (Tp0 + 0x48u), (UINT32)CpuRead16 (Tp0 + 0x4Au),
+                                   CpuRead32 (Tp0 + 0x50u), CpuRead32 (Tp0 + 0x54u),
+                                   (UINT32)CpuRead16 (Tp0 + 0x24u), (UINT32)CpuRead16 (Tp0 + 0x26u), (UINT32)CpuRead16 (Tp0 + 0x28u),
+                                   (UINT32)CpuRead16 (Tp0 + 0x2Au), (UINT32)CpuRead16 (Tp0 + 0x2Cu), (UINT32)CpuRead16 (Tp0 + 0x2Eu));
+                        }
+                    }
+                    if (ZeroMem0) {
+                        SavedMem0 = CpuRead32 (0x00000000u);
+                        CpuWrite32 (0x00000000u, 0u);
+                    }
                     Res = NatCupRun68k (CodePtr, R4);
+                    if (ZeroMem0) {
+                        UINT32 AfterMem0 = CpuRead32 (0x00000000u);
+                        if (AfterMem0 != 0u) {
+                            Print (L"C15MEM0_W tx=%u saved=%08x after=%08x\n", g_C15TxLog, SavedMem0, AfterMem0);
+                        }
+                        CpuWrite32 (0x00000000u, SavedMem0);
+                    }
                     if (g_C15Dmb2Active != 0u && g_C15TxLog < 32u &&
                         (CodePtr == 0x40873E9Cu || CodePtr == 0x40873EAEu || CodePtr == 0x40873ED0u)) {
                         UINT32 Tp = CpuRead32 (0x00000D2Cu);
@@ -11454,6 +11595,15 @@ NatMemDispatchStub (
                         }
                         Sbuf[Sl] = '\0';
                         g_C15TxLog++;
+                        {
+                            UINT32 MlH3 = CpuRead32 (0x00000A1Cu);
+                            UINT32 MlP3 = (MlH3 >= 0x1000u && MlH3 < 0x30000000u) ? CpuRead32 (MlH3) : 0u;
+                            if (g_C15TxLog >= 16u && g_C15TxLog <= 20u && MlP3 >= 0x1000u) {
+                                Print (L"C15MENU_SZ tx=%u lastM=%u lastR=%d\n",
+                                       g_C15TxLog - 1u, (UINT32)CpuRead16 (MlP3),
+                                       (INT32)(INT16)CpuRead16 (MlP3 + 2u));
+                            }
+                        }
                         Print (L"C15TX[%u] fn=%a ret=%u fnt=%u siz=%u pen=(%d,%d) fb=%u->%u r4=%08x r5=%08x r6=%08x lr=%08x str='%a'\n",
                                g_C15TxLog - 1u,
                                (CodePtr == 0x40873E9Cu) ? "DrawStr" : (CodePtr == 0x40873EAEu) ? "DrawTxt" : "StrW",
