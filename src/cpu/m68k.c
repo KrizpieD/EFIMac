@@ -2000,9 +2000,10 @@ M68kExecuteShift (
                         Val = (Val << 1) & Mask;
                     }
                 } else {
+                    UINT32 SignVal = Val & (1u << SignBit);
                     for (UINT8 i = 0; i < Count; i++) {
                         Carry = Val & 1;
-                        Val >>= 1;
+                        Val = (Val >> 1) | SignVal;
                     }
                 }
                 break;
