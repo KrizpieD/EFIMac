@@ -8,6 +8,8 @@
 // would otherwise consume the whole cap before the interesting rfi happens.
 UINT32 g_ExcTraceCount = 0;
 extern VOID PpcRecordMsrWrite (IN UINT32 Pc, IN UINT32 OldMsr, IN UINT32 NewMsr, IN UINT32 Kind);
+extern VOID PpcC16EnterNkBank (IN UINT32 Vector);
+extern VOID PpcC16ExitNkBank (IN UINT32 Srr0);
 
 // ---------------------------------------------------------------------------
 // Context initialization
@@ -588,6 +590,21 @@ PpcHandleException (
     g_PpcContext.Msr &= ~(PPC_MSR_EE | PPC_MSR_RI);
 
     if (ExceptionType == PPC_EXCEPTION_TRAP &&
+        ExceptionAddress == 0x40B6E8C4u &&
+        (PpcReadGuestWord(ExceptionAddress) & 0xFFFFu) == 1u &&
+        (UINT32)g_PpcContext.Lr == 0x40B6D81Cu &&
+        (UINT32)g_PpcContext.Gpr[24] == 0x007FC31Eu) {
+        Print(L"TRAP1 entry r24=0x%08x r3=0x%08x r4=0x%08x r5=0x%08x r29=0x%08x lr=0x%08x\n",
+              (UINTN)g_PpcContext.Gpr[24], (UINTN)g_PpcContext.Gpr[3],
+              (UINTN)g_PpcContext.Gpr[4], (UINTN)g_PpcContext.Gpr[5],
+              (UINTN)g_PpcContext.Gpr[29], (UINTN)g_PpcContext.Lr);
+        g_PpcContext.Pc = g_PpcContext.Lr;
+        g_PpcContext.Srr0 = g_PpcContext.Lr;
+        g_PpcContext.Msr = g_PpcContext.Srr1;
+        return EFI_SUCCESS;
+    }
+
+    if (ExceptionType == PPC_EXCEPTION_TRAP &&
         ExceptionAddress == 0x40B6E8C8u &&
         (PpcReadGuestWord(ExceptionAddress) & 0xFFFFu) == 2u) {
         Print(L"TRAP2 entry r24=0x%08x r29=0x%08x lr=0x%08x\n",
@@ -624,7 +641,9 @@ PpcHandleException (
     // (SPRG3 + (N >> 8) * 4); Program(0x700) -> +0x1C, External(0x500) -> +0x14.
     {
         UINT32 VecTblBase = g_PpcContext.Spr[275];   // SPRG3
-        UINT32 Handler    = (VecTblBase != 0) ? PpcReadGuestWord(VecTblBase + ((Vector >> 8) * 4)) : 0;
+        UINT32 Handler;
+        PpcC16EnterNkBank(Vector);
+        Handler = (VecTblBase != 0) ? PpcReadGuestWord(VecTblBase + ((Vector >> 8) * 4)) : 0;
 
         if (VecTblBase == 0x0000A360u && Vector == 0x500u && Handler == 0u) {
             Handler = 0x40B14880u;
@@ -711,6 +730,7 @@ PpcHandleException (
         } else {
             // No usable vector table / handler: keep the hardware PC behaviour
             // and execute whatever sits at the vector slot.
+            PpcC16ExitNkBank(Vector);
             g_PpcContext.Pc = Vector;
             Print(L"PowerPC exception %d at 0x%x: SRR0=0x%x SRR1=0x%x PC=0x%x "
                   L"(VecTbl=0x%x handler=0x%x)\n",

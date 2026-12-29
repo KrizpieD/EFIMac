@@ -147,7 +147,7 @@ enum {
 // fork) is staged during boot prep, ready for the DR handoff to relocate its
 // 68K boot stub into low RAM. Backed by the mapped nanokernel system area
 // (0x68000000-0x70000000), well clear of the NK's own 0x68F0-0x68FF usage.
-#define PPC_OS_RUNTIME_GUEST_BASE  0x68E00000
+#define PPC_OS_RUNTIME_GUEST_BASE  0x69000000
 #define PPC_OS_RUNTIME_MAX_SIZE    0x01000000  // 16 MB (fits the 7 MB System)
 
 extern UINT8 *g_PpcSystemForkCopy;
