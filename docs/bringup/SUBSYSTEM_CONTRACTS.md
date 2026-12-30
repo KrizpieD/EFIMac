@@ -598,3 +598,7 @@ Pass requires a validated Finder RF load log (`C14FINDERRF ... loaded=1`), intac
 - **H-C901 / H-C902 (C16 Step 221-222):** `H-C901` discovered real Mac OS 9 `ScrnBase=0x0000BF20`, `MainDevice=DeviceList=TheGDevice=0x00005BE4`, `ExpandMem=0x00005C20` (`boot 3` already initialized a display buffer in low RAM, NOT `0x18000000`). `H-C902` inspects `GDevice`/`PixMap` and checks for drawn pixels at `150M`/`200M`.
 
 - **H-C902 / H-C903 (C16 Step 222-223):** `H-C902` proved Mac OS 9 fell back to a dummy `32x32` 1-bit `GDevice`/`PixMap` at `0x0000BF20` (`gd=0x0000BBD0`, `pm=0x0000BFB0`, `128 B` total). `H-C903` retargets that live `GDevice`/`PixMap`/`ScrnBase` to `0x18000000` (`1024x768x32` RGBDirect) at `140M` and checks for real guest drawing at `150M`/`200M`.
+
+- **H-C903 / H-C904 (C16 Step 223-224):** `H-C903` (`1428937`) rendered authentic Mac OS 9.2.2 cursor, CD wallpaper, "Welcome to Mac OS 9.2" graphic, and advancing loading bar in live QEMU (`315.5M`, zero crashes). `H-C904` adds a host-only grey background + rotating loading wheel until first guest pixel, then tests through to real `Finder` desktop.
+
+- **H-C905 (C16 Step 225):** `H-C904` passed `1,030.75M` insns in `1614s` (`0.639M/s`, zero crashes) with pre-boot spinner handing off at `220M`. `H-C905` strips dead write probes and adds an MRU `g_LastWrRegion` cache + SCC bitmask gate in `PpcDefaultWriteByte`.

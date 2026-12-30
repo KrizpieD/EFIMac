@@ -740,6 +740,60 @@ static VOID C16RecordSlotWrite (BOOLEAN IsEA, UINT32 Addr, UINT32 Pa, UINT8 OldB
 }
 
 static UINT32 g_C16H897FbCnt = 0;
+static UINT32 g_C16GuestDrew = 0;
+static UINT32 g_C16SpinnerInit = 0;
+static UINT32 g_C16SpinnerPhase = 0;
+static VOID
+C16HostSpinnerTick (
+    VOID
+    )
+{
+    PPC_FRAMEBUFFER_INFO Fb;
+    UINT32* Gop;
+    UINT32 PitchPx, W, H, Cx, Cy, X, Y, I;
+    static const INT32 Ox[8] = { 0, 17, 24, 17, 0, -17, -24, -17 };
+    static const INT32 Oy[8] = { -24, -17, 0, 17, 24, 17, 0, -17 };
+
+    if (EFI_ERROR (PpcGetFrameBufferInfo (&Fb)) || Fb.GopFrameBuffer == 0 ||
+        Fb.Width < 128u || Fb.Height < 128u) {
+        return;
+    }
+    Gop = (UINT32*)(UINTN)Fb.GopFrameBuffer;
+    PitchPx = Fb.GopPitch / 4u;
+    W = Fb.Width;
+    H = Fb.Height;
+    Cx = W / 2u;
+    Cy = H / 2u;
+
+    if (g_C16SpinnerInit == 0u) {
+        g_C16SpinnerInit = 1u;
+        for (Y = 0u; Y < H; Y++) {
+            UINT32* Row = Gop + Y * PitchPx;
+            for (X = 0u; X < W; X++) {
+                Row[X] = 0x00888888u;
+            }
+        }
+    }
+
+    for (I = 0u; I < 8u; I++) {
+        UINT32 Age = (g_C16SpinnerPhase + 8u - I) & 7u;
+        UINT32 Shade = (Age == 0u) ? 0x00FFFFFFu :
+                       (Age == 1u) ? 0x00DDDDDDu :
+                       (Age == 2u) ? 0x00BBBBBBu :
+                       (Age == 3u) ? 0x00999999u : 0x00666666u;
+        INT32 Px = (INT32)Cx + Ox[I];
+        INT32 Py = (INT32)Cy + Oy[I];
+        INT32 Dx, Dy;
+        for (Dy = -4; Dy <= 4; Dy++) {
+            for (Dx = -4; Dx <= 4; Dx++) {
+                if (Dx * Dx + Dy * Dy <= 16) {
+                    Gop[(UINT32)(Py + Dy) * PitchPx + (UINT32)(Px + Dx)] = Shade;
+                }
+            }
+        }
+    }
+    g_C16SpinnerPhase = (g_C16SpinnerPhase + 1u) & 7u;
+}
 static UINT32 g_C16H898Cur[16];
 static UINT32 g_C16H898Lr[16];
 static UINT32 g_C16H898R3[16];
@@ -749,6 +803,7 @@ static UINT32 g_C16H898N = 0;
 static UINT32 g_C16H899TsgCnt = 0;
 static UINT32 g_C16H899TotBlr = 0;
 static UINT32 g_C16H900ThrowCnt = 0;
+static UINTN g_LastWrRegion = 0;
 static VOID
 PpcDefaultWriteByte (
     IN UINT32 Address,
@@ -756,78 +811,58 @@ PpcDefaultWriteByte (
     )
 {
     UINTN I;
-    if (g_PpcContext.Pc != 0u && g_PpcContext.Lr != 0xDEADBEEFu &&
-        g_C16H897FbCnt < 16u &&
-        ((Address >= 0x10000000u && Address < 0x40000000u) || Address >= 0x80000000u) &&
-        (Address & 0xFF000000u) != 0xF3000000u &&
-        (Address & 0xFFFFF000u) != 0x68FFE000u &&
-        (Address & 0xFFFFF000u) != 0x68FFF000u &&
-        (Address & 0xFFFFF000u) != 0x68FF9000u) {
-        Print (L"C16H897_FB[%u] addr=%08x val=%02x pc=%08x lr=%08x\n",
-               g_C16H897FbCnt, Address, Value, g_PpcContext.Pc,
-               (UINT32)g_PpcContext.Lr);
+    UINTN Mru;
+    if (g_C16GuestDrew == 0u &&
+        Address >= 0x18000000u && Address < 0x18800000u &&
+        g_PpcContext.Pc != 0u && g_PpcContext.Lr != 0xDEADBEEFu) {
         g_C16H897FbCnt++;
+        g_C16GuestDrew = 1u;
+        Print (L"C16H897_FB[0] addr=%08x val=%02x pc=%08x lr=%08x\n",
+               Address, Value, g_PpcContext.Pc, (UINT32)g_PpcContext.Lr);
     }
-    if (C16SlotPreFilter(Address)) {
-        C16RecordSlotWrite(FALSE, Address, Address, C16PhysRead8(Address), Value);
-    }
-    // STK100W: find who builds the low-RAM table around 0xFFFE that the DR's
-    // `lwz r16,0(r1)` reads as the bogus 68K A0=0x100000. Catches every write
-    // width (this is the final byte-level sink below CpuWrite16/32).
-    {
-        static UINT32 Stk100N = 0;
-        if (Address >= 0x0000FFC0u && Address < 0x00010040u && Stk100N < 48) {
-            Stk100N++;
-            Print(L"  STK100W[%u] [%08x]=%02x pc=%08x last=%08x r1=%08x\n",
-                  Stk100N - 1, Address, Value, g_PpcContext.Pc,
-                  g_PpcContext.Gpr[1] & 0xFFFFFFFFu);
+    Mru = g_LastWrRegion;
+    if (Mru < PPC_MAX_GUEST_REGIONS &&
+        g_GuestRegions[Mru].Active &&
+        Address >= g_GuestRegions[Mru].GuestBase &&
+        (UINT64)(Address - g_GuestRegions[Mru].GuestBase) < g_GuestRegions[Mru].Size) {
+        if ((Address & 0xFFFFFFF0u) == 0x00020000u) {
+            if ((Address == 0x00020006 || Address == 0x00020008) && g_OutDevChars < 4096) {
+                g_OutDevChars++;
+                if (Value == 0x0D) {
+                    Print(L"\r\n");
+                } else if (Value != 0x0A && Value >= 0x20 && Value <= 0x7E) {
+                    Print(L"%c", (UINTN)Value);
+                }
+            }
+            if (Address == 0x00020006 || Address == 0x00020008 ||
+                Address == 0x00020002 || Address == 0x00020004) {
+                return;
+            }
         }
-    }
-    {
-        static UINT32 LockWriteTrace = 0xFFFFFFFFu;
-        if (LockWriteTrace == 0xFFFFFFFFu) LockWriteTrace = 0u;
-        if (Address == 0x00009510u && LockWriteTrace < 32u) {
-            LockWriteTrace++;
-            Print(L"  LOCKW[%u] [%08x]=%02x pc=%08x lr=%08x\n",
-                  (UINTN)LockWriteTrace - 1, (UINTN)Address, (UINTN)Value,
-                  (UINTN)g_PpcContext.Pc, (UINTN)g_PpcContext.Lr);
+        if (!g_GuestRegions[Mru].ReadOnly) {
+            *(volatile UINT8*)((UINTN)g_GuestRegions[Mru].HostBase +
+                               (Address - g_GuestRegions[Mru].GuestBase)) = Value;
         }
-    }
-    {
-        static UINT32 BufWriteTrace = 0xFFFFFFFFu;
-        if (BufWriteTrace == 0xFFFFFFFFu) BufWriteTrace = 0u;
-        if (Address >= 0x000096A0u && Address <= 0x000096A7u &&
-            (g_PpcContext.Pc == 0x40B27600u ||
-             g_PpcContext.Pc == 0x40B2760Cu) && BufWriteTrace < 16u) {
-            BufWriteTrace++;
-            Print(L"  BUFW[%u] [%08x]=%02x pc=%08x lr=%08x r17=%08x r18=%08x\n",
-                  (UINTN)BufWriteTrace - 1, (UINTN)Address, (UINTN)Value,
-                  (UINTN)g_PpcContext.Pc, (UINTN)g_PpcContext.Lr,
-                  (UINTN)g_PpcContext.Gpr[17],
-                  (UINTN)g_PpcContext.Gpr[18]);
-        }
+        return;
     }
     for (I = 0; I < PPC_MAX_GUEST_REGIONS; I++) {
         if (g_GuestRegions[I].Active &&
             Address >= g_GuestRegions[I].GuestBase &&
             (UINT64)(Address - g_GuestRegions[I].GuestBase) < g_GuestRegions[I].Size) {
-            if ((Address == 0x00020006 || Address == 0x00020008) && g_OutDevChars < 4096) {
-                g_OutDevChars++;
-                if (Value == 0x0D) {
-                    Print(L"\r\n");
-                } else if (Value == 0x0A) {
-                    // swallow (already translated \r\n)
-                } else if (Value >= 0x20 && Value <= 0x7E) {
-                    Print(L"%c", (UINTN)Value);
+            g_LastWrRegion = I;
+            if ((Address & 0xFFFFFFF0u) == 0x00020000u) {
+                if ((Address == 0x00020006 || Address == 0x00020008) && g_OutDevChars < 4096) {
+                    g_OutDevChars++;
+                    if (Value == 0x0D) {
+                        Print(L"\r\n");
+                    } else if (Value != 0x0A && Value >= 0x20 && Value <= 0x7E) {
+                        Print(L"%c", (UINTN)Value);
+                    }
                 }
-            }
-            // SCC data register [base+6] and control register [base+2] for
-            // both base conventions (r28=0x20000: 0x20002/0x20006, r28=0x20002:
-            // 0x20004/0x20008): writes must not land in guest RAM (the 8530
-            // never reads them back as status/data).
-            if (Address == 0x00020006 || Address == 0x00020008 ||
-                Address == 0x00020002 || Address == 0x00020004) {
-                return;
+                if (Address == 0x00020006 || Address == 0x00020008 ||
+                    Address == 0x00020002 || Address == 0x00020004) {
+                    return;
+                }
             }
             if (!g_GuestRegions[I].ReadOnly) {
                 *(volatile UINT8*)((UINTN)g_GuestRegions[I].HostBase +
@@ -18559,8 +18594,15 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
         // Guest -> host display: periodically copy the guest framebuffer window
         // (which the virtual screen device points the guest's QuickDraw at) up
         // to the real GOP framebuffer.
-        if ((g_DrNativeHandoff != 0 || g_C16H897FbCnt != 0u) && (Executed & 0xFFFFFu) == 0x00000u) {
-            PpcGraphicsBlitToDisplay();
+        if ((Executed & 0xFFFFFu) == 0x00000u) {
+            if (g_C16H897FbCnt != 0u) {
+                g_C16GuestDrew = 1u;
+            }
+            if (g_DrNativeHandoff != 0 || g_C16GuestDrew != 0u) {
+                PpcGraphicsBlitToDisplay();
+            } else {
+                C16HostSpinnerTick();
+            }
         }
         if (g_C4ScreenInstalled != 0u && g_C4FramebufferWrites != 0u &&
             (Executed & 0xFFFFFu) == 0x00000u) {
