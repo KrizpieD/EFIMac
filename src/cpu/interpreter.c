@@ -518,6 +518,7 @@ PpcDefaultReadByte (
     // so the boot printer's poll completes, and Rx-data-ready (bit 0) only
     // when a byte has actually been queued on the input side. Never echo
     // previously-written control bytes back here (they are not status).
+    if ((Address & 0xFFFFFFF0u) == 0x00020000u) {
     if (Address == 0x00020002 || Address == 0x00020004 ||
         Address == 0x00020000) {
         UINT8 R = 0x04 | (g_SccRxPending ? 0x01 : 0x00);
@@ -566,13 +567,25 @@ PpcDefaultReadByte (
         g_SccRxPending = FALSE;
         return 0;
     }
-    for (I = 0; I < PPC_MAX_GUEST_REGIONS; I++) {
-        if (g_GuestRegions[I].Active &&
-            Address >= g_GuestRegions[I].GuestBase &&
-            (UINT64)(Address - g_GuestRegions[I].GuestBase) < g_GuestRegions[I].Size) {
-            UINT8 V = *(volatile UINT8*)((UINTN)g_GuestRegions[I].HostBase +
-                                         (Address - g_GuestRegions[I].GuestBase));
-            return V;
+    }
+    {
+        static UINTN g_LastRdRegion = 0;
+        UINTN Mru = g_LastRdRegion;
+        if (Mru < PPC_MAX_GUEST_REGIONS &&
+            g_GuestRegions[Mru].Active &&
+            Address >= g_GuestRegions[Mru].GuestBase &&
+            (UINT64)(Address - g_GuestRegions[Mru].GuestBase) < g_GuestRegions[Mru].Size) {
+            return *(volatile UINT8*)((UINTN)g_GuestRegions[Mru].HostBase +
+                                      (Address - g_GuestRegions[Mru].GuestBase));
+        }
+        for (I = 0; I < PPC_MAX_GUEST_REGIONS; I++) {
+            if (g_GuestRegions[I].Active &&
+                Address >= g_GuestRegions[I].GuestBase &&
+                (UINT64)(Address - g_GuestRegions[I].GuestBase) < g_GuestRegions[I].Size) {
+                g_LastRdRegion = I;
+                return *(volatile UINT8*)((UINTN)g_GuestRegions[I].HostBase +
+                                          (Address - g_GuestRegions[I].GuestBase));
+            }
         }
     }
     if (Address >= 0x20000u && Address <= 0x20009u) {
@@ -1144,8 +1157,11 @@ static UINT32 g_C16H876Gci = 0;
 static UINT32 g_C16H882Cnt = 0;
 static UINT32 g_C16H888Cnt = 0;
 static UINT32 g_C16H889Cnt = 0;
-static UINT32 g_C16IfetchTag[4096];
-static UINT32 g_C16IfetchVal[4096];
+static UINT32 g_C16H896Arm = 0;
+static UINT32 g_C16H896ErrCnt = 0;
+static UINT32 g_C16H896FinderHit = 0;
+static UINT32 g_C16IfetchTag[16384];
+static UINT32 g_C16IfetchVal[16384];
 static UINT32 g_C16VmdRet = 0;
 static UINT32 g_C16H818Done = 0;
 static UINT32 g_C16H818LastA4 = 0;
@@ -1878,9 +1894,11 @@ static UINT32 C9RecoverDescWord (UINT32 A)
 }
 static UINT32 CpuRead16 (UINT32 A)
 {
-    UINT32 Recovered = C9RecoverDescWord(A);
-    if (Recovered != 0xFFFFFFFFu) {
-        return Recovered;
+    if (A >= 0x4BF6D760u && A <= 0x4BF6D970u) {
+        UINT32 Recovered = C9RecoverDescWord(A);
+        if (Recovered != 0xFFFFFFFFu) {
+            return Recovered;
+        }
     }
     return ((UINT32)g_ReadByte(A) << 8) | g_ReadByte(A + 1);
 }
@@ -6125,6 +6143,9 @@ CpuWrite32(0x0000B204, 0x40B67B60);  // ECB+0x104 HandlerReturn = DR dispatch
                     g_C16H882Cnt = 0u;
                     g_C16H888Cnt = 0u;
                     g_C16H889Cnt = 0u;
+                    g_C16H896Arm = 0u;
+                    g_C16H896ErrCnt = 0u;
+                    g_C16H896FinderHit = 0u;
                     g_C16VmdRet = 0u;
                     g_C16H818Done = 0u;
                     g_C16H818LastA4 = 0u;
@@ -14392,7 +14413,7 @@ static UINT32 RegSyscallSeen = 0;
         Current = g_PpcContext.Pc;
         if (Current >= 0x40800000u && Current < 0x40C00000u &&
             (Current & 3u) == 0u) {
-            UINT32 IfSlot = (Current >> 2) & 0xFFFu;
+            UINT32 IfSlot = (Current >> 2) & 0x3FFFu;
             if (g_C16IfetchTag[IfSlot] == Current) {
                 Instr = g_C16IfetchVal[IfSlot];
             } else {
@@ -14548,6 +14569,28 @@ static UINT32 RegSyscallSeen = 0;
                 g_PpcContext.Pc = Lr;
                 Executed++;
                 continue;
+            }
+        }
+        if (g_C16H896Arm == 1u) {
+            if (g_C16H896FinderHit == 0u && Current >= 0x00D97570u && Current < 0x00F69570u) {
+                g_C16H896FinderHit = 1u;
+                Print (L"C16H896_FINDER exec=%u cur=%08x lr=%08x r3=%08x r4=%08x\n",
+                       (UINT32)Executed, Current, (UINT32)g_PpcContext.Lr,
+                       (UINT32)g_PpcContext.Gpr[3], (UINT32)g_PpcContext.Gpr[4]);
+            }
+            if (Instr == 0x4E800020u && Current >= 0x00100000u && Current < 0x02000000u) {
+                UINT32 R3e = (UINT32)g_PpcContext.Gpr[3];
+                if (R3e >= 0xFFFF8000u && R3e != 0xFFFFFFFFu && g_C16H896ErrCnt < 16u) {
+                    Print (L"C16H896_ERR[%u] exec=%u cur=%08x lr=%08x r3=%08x(%d) r4=%08x r5=%08x\n",
+                           g_C16H896ErrCnt, (UINT32)Executed, Current, (UINT32)g_PpcContext.Lr,
+                           R3e, (INT32)R3e, (UINT32)g_PpcContext.Gpr[4], (UINT32)g_PpcContext.Gpr[5]);
+                    g_C16H896ErrCnt++;
+                    if (g_C16H896ErrCnt == 16u) {
+                        g_C16H896Arm = 2u;
+                        Print (L"C16H896_DONE errs=16 finder=%u exec=%u\n",
+                               g_C16H896FinderHit, (UINT32)Executed);
+                    }
+                }
             }
         }
         if (g_C16H850Done != 0u && g_C16H855Cnt == 0u &&
@@ -22376,6 +22419,15 @@ static const UINT32 Ranges[8][2] = {
                         g_C16CdRW0[Ri]  = (Done >= 4u) ? CpuRead32 (Buf) : 0u;
                     }
                     g_C16CdReadCnt++;
+                    if (g_C16CdReadCnt == 2556u && g_C16H896Arm == 0u) {
+                        g_C16H896Arm = 1u;
+                        Print (L"C16H896_ARM exec=%u last_pos=%08x last_req=%u\n",
+                               (UINT32)Executed, Pos, Req);
+                    } else if (g_C16CdReadCnt == 2557u && g_C16H896Arm == 1u) {
+                        g_C16H896Arm = 2u;
+                        Print (L"C16H896_DONE errs=%u finder=%u exec=%u (cd=2557)\n",
+                               g_C16H896ErrCnt, g_C16H896FinderHit, (UINT32)Executed);
+                    }
                 } else if (Slot == 0x68FF9240u) {
                     UINT16 Cs = (UINT16)CpuRead16 (Pb + 0x1Au);
                     UINT32 Err = (Cs == 6u) ? 0xFFFFFFCFu : 0u; /* wrPermErr = -49 on Format */
