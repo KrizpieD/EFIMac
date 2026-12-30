@@ -8,6 +8,7 @@ param(
     [string[]]$StopPattern = @(),
     [string]$MacDisc = "$env:TEMP\opencode\mac_disc\Mac_OS_9.2.2.iso",
     [string]$Esp = "$env:TEMP\opencode\esp",
+    [switch]$Whpx,
     [string]$Ovmf = "$env:TEMP\opencode\ovmf"
 )
 
@@ -31,6 +32,7 @@ $runArgs = @{
     Seconds = $Seconds
     StallSeconds = 0
     NoReboot = $true
+    Whpx = $Whpx
     StopOnPattern = @($StopPattern)
     TimelinePattern = @($Require)
 }

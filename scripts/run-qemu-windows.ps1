@@ -23,6 +23,7 @@ param(
     [string]$MacDisc = "",
     [string]$OldWorldRom = "",
     [switch]$NoReboot,
+    [switch]$Whpx,
     [int]$Seconds  = 25,
 
     # ---- Early exit -------------------------------------------------------
@@ -73,6 +74,10 @@ $QArgs = @(
     "-m", "1024",
     "-drive", "file=fat:rw:$Esp,format=raw"
 )
+if ($Whpx) {
+    $QArgs = @("-accel", "whpx,kernel-irqchip=off") + $QArgs
+    Write-Output "accel: whpx (kernel-irqchip=off)"
+}
 if ($MacDisc -ne "") {
     # Stage the disc into a space-free path (Start-Process splits arguments on
     # spaces, so paths under "New folder (2)" would otherwise break QEMU).

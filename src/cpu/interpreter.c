@@ -652,9 +652,9 @@ static C16_CPYREC g_C16CpyRing[32];
 static UINT32     g_C16CpyRingN = 0u;
 static UINT32     g_C16DDone = 0u;
 static UINT32     g_C16AllPc[512], g_C16AllR24[512], g_C16AllLr[512], g_C16AllSp[512];
-static UINT32     g_C16AllIdx = 0u, g_C16AllLastR24 = 0xFFFFFFFFu;
+static UINT32     g_C16AllIdx = 0u;
 static UINT32     g_C16JmpFrom[256], g_C16JmpTo[256], g_C16JmpCur[256], g_C16JmpLr[256], g_C16JmpSp[256];
-static UINT32     g_C16JmpIdx = 0u, g_C16JmpLastR24 = 0xFFFFFFFFu;
+static UINT32     g_C16JmpIdx = 0u;
 typedef struct {
     UINT32 Pc, Instr, R24, R27, R1, R16, Lr, Cr, Ctr;
 } C16_FTAIL_REC;
@@ -1135,6 +1135,17 @@ static UINT32 g_C16H829Left = 0;
 static UINT32 g_C16H848Done = 0;
 static UINT32 g_C16H850Done = 0;
 static UINT32 g_C16H855Cnt = 0;
+static UINT32 g_C16H866Cnt = 0;
+static UINT32 g_C16H866Done = 0;
+static UINT32 g_C16H869Cnt = 0;
+static UINT32 g_C16H869Done = 0;
+static UINT32 g_C16H872Done = 0;
+static UINT32 g_C16H876Gci = 0;
+static UINT32 g_C16H882Cnt = 0;
+static UINT32 g_C16H888Cnt = 0;
+static UINT32 g_C16H889Cnt = 0;
+static UINT32 g_C16IfetchTag[4096];
+static UINT32 g_C16IfetchVal[4096];
 static UINT32 g_C16VmdRet = 0;
 static UINT32 g_C16H818Done = 0;
 static UINT32 g_C16H818LastA4 = 0;
@@ -5639,7 +5650,7 @@ PpcExecuteInstruction (
                    (UINTN)CpuRead32(0xF3000050u),
                    (UINTN)PpcSccHasData(), (UINTN)g_PpcContext.Msr);
         }
-        if ((Seq % 10000u) == 0u) {
+        if ((Seq % 100000u) == 0u) {
             Print (L"  PPCSAMPLE[%u] cur=0x%08x pc=0x%08x lr=0x%08x "
                    L"r24=0x%08x srr0=0x%08x instr=0x%08x\n",
                    (UINTN)Seq, (UINTN)CurrentAddress, (UINTN)g_PpcContext.Pc,
@@ -6105,6 +6116,15 @@ CpuWrite32(0x0000B204, 0x40B67B60);  // ECB+0x104 HandlerReturn = DR dispatch
                     g_C16H848Done = 0u;
                     g_C16H850Done = 0u;
                     g_C16H855Cnt = 0u;
+                    g_C16H866Cnt = 0u;
+                    g_C16H866Done = 0u;
+                    g_C16H869Cnt = 0u;
+                    g_C16H869Done = 0u;
+                    g_C16H872Done = 0u;
+                    g_C16H876Gci = 0u;
+                    g_C16H882Cnt = 0u;
+                    g_C16H888Cnt = 0u;
+                    g_C16H889Cnt = 0u;
                     g_C16VmdRet = 0u;
                     g_C16H818Done = 0u;
                     g_C16H818LastA4 = 0u;
@@ -7598,6 +7618,22 @@ g_DrA207Land = 0;
         // instruction that produced it instead of only seeing the "reserved" fault
         // at PC 0, and name the register that carried the null target.
         if (Next == 0u && CurrentAddress != 0u) {
+            UINT32 LrNat = (UINT32)(g_PpcContext.Lr & 0xFFFFFFFFu);
+            if (g_C16PostMmArm != 0u && Instruction == 0x4E800420u &&
+                LrNat >= 0x00100000u && LrNat < 0x10000000u &&
+                (LrNat & 3u) == 0u) {
+                if (g_C16H888Cnt < 16u) {
+                    Print (L"C16H888_NULLTV[%u] pc=0x%08x lr=0x%08x r12=0x%08x r3=0x%08x r4=0x%08x\n",
+                           g_C16H888Cnt, CurrentAddress, LrNat,
+                           (UINT32)g_PpcContext.Gpr[12],
+                           (UINT32)g_PpcContext.Gpr[3],
+                           (UINT32)g_PpcContext.Gpr[4]);
+                    g_C16H888Cnt++;
+                }
+                g_PpcContext.Gpr[3] = 0u;
+                *NextAddress = LrNat;
+                return EFI_SUCCESS;
+            }
             if (NullBranchN < 16) {
                 NullBranchN++;
                 Print(L"  NULLBRANCH[%u] 0x%08x -> 0 at PC=0x%08x LR=0x%08x CTR=0x%08x "
@@ -14353,8 +14389,20 @@ static UINT32 RegSyscallSeen = 0;
             g_PpcContext.Pc = g_PpcContext.Lr;
             g_PpcContext.Ctr = g_PpcContext.Lr;
         }
-        Instr = CpuRead32(g_PpcContext.Pc);
         Current = g_PpcContext.Pc;
+        if (Current >= 0x40800000u && Current < 0x40C00000u &&
+            (Current & 3u) == 0u) {
+            UINT32 IfSlot = (Current >> 2) & 0xFFFu;
+            if (g_C16IfetchTag[IfSlot] == Current) {
+                Instr = g_C16IfetchVal[IfSlot];
+            } else {
+                Instr = CpuRead32(Current);
+                g_C16IfetchTag[IfSlot] = Current;
+                g_C16IfetchVal[IfSlot] = Instr;
+            }
+        } else {
+            Instr = CpuRead32(Current);
+        }
         if (g_C16H829Left != 0u) {
             Print (L"C16H829[%u] pc=%08x op=%08x r3=%08x r5=%08x r6=%08x r7=%08x r24=%08x lr=%08x e648=%08x\n",
                    16u - g_C16H829Left, Current, Instr,
@@ -14392,6 +14440,116 @@ static UINT32 RegSyscallSeen = 0;
                    (UINT32)g_PpcContext.Gpr[16], (UINT32)g_PpcContext.Gpr[17],
                    (UINT32)g_PpcContext.Gpr[8], (UINT32)g_PpcContext.Gpr[1]);
         }
+        if (g_C16H850Done != 0u && Current == 0x00CEEAECu &&
+            (UINT32)g_PpcContext.Lr == 0x00CEB83Cu) {
+            UINT32 Pb = (UINT32)g_PpcContext.Gpr[28];
+            if (Pb >= 0x1000u && Pb < 0x01000000u) {
+                UINT32 W10 = CpuRead32 (Pb + 0x10u);
+                if ((W10 >> 16) == 1u) {
+                    g_C16H866Cnt++;
+                    if (g_C16H866Cnt == 10000u && g_C16H866Done < 8u) {
+                        UINT32 Off;
+                        g_C16H866Cnt = 0u;
+                        g_C16H866Done++;
+                        for (Off = 0u; Off < 0x50u; Off += 16u) {
+                            UINT32 A2 = Pb + Off;
+                            Print (L"C16H866_PB[%u] %08x: %08x %08x %08x %08x\n",
+                                   g_C16H866Done - 1u, A2,
+                                   CpuRead32 (A2), CpuRead32 (A2 + 4u),
+                                   CpuRead32 (A2 + 8u), CpuRead32 (A2 + 12u));
+                        }
+                        CpuWrite32 (Pb + 0x10u, W10 & 0xFFFFu);
+                        Print (L"C16H866_PB_DONE[%u] pb=%08x ioResult 1 -> 0 exec=%u\n",
+                               g_C16H866Done - 1u, Pb, (UINT32)Executed);
+                    }
+                }
+            }
+        }
+        if (g_C16H866Done != 0u && g_C16H869Done < 8u &&
+            Current >= 0x40B60000u && Current < 0x40B70000u &&
+            (UINT32)g_PpcContext.Gpr[24] == 0x000C44C4u &&
+            (UINT32)g_PpcContext.Gpr[17] == 0x00000360u) {
+            UINT32 FsPb = (UINT32)g_PpcContext.Gpr[16];
+            if (FsPb >= 0x1000u && FsPb < 0x01000000u) {
+                UINT32 W10 = CpuRead32 (FsPb + 0x10u);
+                if ((W10 >> 16) == 1u) {
+                    g_C16H869Cnt++;
+                    if (g_C16H869Cnt >= 10000u) {
+                        UINT32 Trap = CpuRead16 (FsPb + 0x06u);
+                        UINT32 QHead = CpuRead32 (0x00000362u);
+                        UINT32 QTail = CpuRead32 (0x00000366u);
+                        UINT32 OldCmd = CpuRead32 (FsPb + 0x08u);
+                        g_C16H869Cnt = 0u;
+                        g_C16H869Done++;
+                        CpuWrite32 (FsPb + 0x10u, W10 & 0xFFFFu);
+                        CpuWrite32 (FsPb + 0x08u, 0u);
+                        Print (L"C16H871_FSEXIT[%u] pb=%08x trap=%04x oldcmd=%08x qhead=%08x qtail=%08x ioResult 1 -> 0 exec=%u\n",
+                               g_C16H869Done - 1u, FsPb, Trap, OldCmd, QHead, QTail, (UINT32)Executed);
+                    }
+                }
+            }
+        }
+        if (g_C16H872Done < 8u && Executed >= 420000000u &&
+            Current >= 0x40B60000u && Current < 0x40B70000u &&
+            (UINT32)g_PpcContext.Gpr[24] == 0x000C6E2Eu &&
+            ((UINT32)Executed - g_C16H876Gci) > 32u) {
+            UINT32 Pb = (UINT32)g_PpcContext.Gpr[16];
+            if (Pb == 0x00FC2990u) {
+                UINT32 Res = CpuRead16 (Pb + 0x10u);
+                UINT32 Dir = CpuRead32 (Pb + 0x30u);
+                if (Res == 0xFF81u && Dir == 0x00ED45C0u) {
+                    UINT32 Sp = (UINT32)g_PpcContext.Gpr[1];
+                    UINT32 Ret = (Sp >= 0x1000u && Sp < 0x01000000u) ? CpuRead32 (Sp) : 0u;
+                    g_C16H876Gci = (UINT32)Executed;
+                    CpuWrite32 (Pb + 0x08u, 0u);          /* ioCmdAddr = 0 */
+                    CpuWrite16 (Pb + 0x10u, 0u);          /* ioResult = noErr */
+                    g_WriteByte (Pb + 0x1Eu, 0x10u);      /* ioFlAttrib = directory */
+                    CpuWrite32 (Pb + 0x30u, 2u);          /* ioDrDirID = fsRtDirID */
+                    CpuWrite32 (Pb + 0x64u, 2u);          /* ioDrParID = target dirID (exits 0x00D0D324) */
+                    g_PpcContext.Gpr[8] = 0u;             /* d0 = noErr */
+                    if (CpuRead16 (0x000C6E2Cu) == 0x4E75u) {
+                        g_PpcContext.Gpr[24] = 0x000C6E2Cu; /* 4E75 rts */
+                        g_PpcContext.Gpr[27] = 0x4E75u;
+                    }
+                    Print (L"C16H881_ROOT[%u] exec=%u pb=%08x dir %08x->2 par=2 res=0 ret=%08x\n",
+                           g_C16H872Done, (UINT32)Executed, Pb, Dir, Ret);
+                    g_C16H872Done++;
+                }
+            }
+        }
+        if (g_C16H872Done != 0u && g_C16H882Cnt < 4u && Current == 0x00D0D324u) {
+            Print (L"C16H887_CMP[%u] exec=%u r3=%08x r0=%08x cd=%u\n",
+                   g_C16H882Cnt, (UINT32)Executed,
+                   (UINT32)g_PpcContext.Gpr[3], (UINT32)g_PpcContext.Gpr[0],
+                   g_C16CdReadCnt);
+            g_C16H882Cnt++;
+        }
+        if (g_C16PostMmArm != 0u && Current == 0x40810004u) {
+            UINT32 Lr = (UINT32)(g_PpcContext.Lr & 0xFFFFFFFFu);
+            if (Lr >= 0x00100000u && Lr < 0x10000000u && (Lr & 3u) == 0u) {
+                if (g_C16H889Cnt == 0u) {
+                    UINT32 Base = (Lr - 0x20u) & ~3u;
+                    UINT32 Off;
+                    for (Off = 0u; Off < 0x60u; Off += 16u) {
+                        UINT32 A2 = Base + Off;
+                        Print (L"C16H889_LR %08x: %08x %08x %08x %08x\n",
+                               A2, CpuRead32 (A2), CpuRead32 (A2 + 4u),
+                               CpuRead32 (A2 + 8u), CpuRead32 (A2 + 12u));
+                    }
+                }
+                if (g_C16H889Cnt < 8u) {
+                    Print (L"C16H889_BADTV[%u] exec=%u lr=%08x r2=%08x r3=%08x r4=%08x r11=%08x\n",
+                           g_C16H889Cnt, (UINT32)Executed, Lr,
+                           (UINT32)g_PpcContext.Gpr[2], (UINT32)g_PpcContext.Gpr[3],
+                           (UINT32)g_PpcContext.Gpr[4], (UINT32)g_PpcContext.Gpr[11]);
+                    g_C16H889Cnt++;
+                }
+                g_PpcContext.Gpr[3] = 0u;
+                g_PpcContext.Pc = Lr;
+                Executed++;
+                continue;
+            }
+        }
         if (g_C16H850Done != 0u && g_C16H855Cnt == 0u &&
             (Executed & 0xFFFFu) == 0u &&
             CpuRead32 (0x00BFEF46u) == 0x4A066604u &&
@@ -14401,6 +14559,7 @@ static UINT32 RegSyscallSeen = 0;
             Print (L"C16H861_IMAC patched 0x00BFEF46: 4A06 -> 6006 (bra.b 0x00BFEF4E) exec=%u\n",
                    (UINT32)Executed);
         }
+#if 0 /* H-C862: disable hot per-instruction C16 trace rings for boot speed */
         if (g_C16PostMmArm != 0u) {
             UINT32 R24r = (UINT32)g_PpcContext.Gpr[24];
             {
@@ -14437,6 +14596,7 @@ static UINT32 RegSyscallSeen = 0;
                 g_C16JmpLastR24 = R24r;
             }
         }
+#endif
         if (g_C13JmpN != 0 && Current == C13_RETURN_SENTINEL && g_C13StopN == 0u) {
             UINT32 R3v = g_PpcContext.Gpr[3] & 0xFFFFFFFFu;
             UINT32 Di;
@@ -22350,6 +22510,7 @@ static const UINT32 Ranges[8][2] = {
                 }
                 Print (L"C16H815_END reads=%u ctl=%u sts=%u\n",
                        g_C16CdReadCnt, g_C16CdCtlCnt, g_C16CdStsCnt);
+#if 0 /* H-C862: disable hot H815 ring write */
             } else if (R24w != g_C16H815LastR24) {
                 UINT32 K = g_C16H815Idx & 31u;
                 g_C16H815LastR24 = R24w;
@@ -22357,6 +22518,7 @@ static const UINT32 Ranges[8][2] = {
                 g_C16H815Cur[K] = Current;
                 g_C16H815Sp[K]  = (UINT32)g_PpcContext.Gpr[1];
                 g_C16H815Idx++;
+#endif
             }
         }
         /* H-C831: mirror real NK KDP+0x648 (0x0000A648 in g_C16NkBank) to 0x68FFE648 for 'Gary' trampoline */
@@ -22545,6 +22707,7 @@ static const UINT32 Ranges[8][2] = {
                     Print (L"C16H827_END\n");
                 }
             }
+#if 0 /* H-C862: disable hot H824 ring write */
             /* H-C824: post-VMD r24 ring frozen on entry to ROM exception handler */
             if (g_C16VmdChk != 0u && g_C16H824Freeze == 0u) {
                 if (R24c >= 0x40804970u && R24c <= 0x408049D0u) {
@@ -22558,6 +22721,7 @@ static const UINT32 Ranges[8][2] = {
                     g_C16H824Idx++;
                 }
             }
+#endif
             /* H-C820: one-shot full state + MMU + writer-ring dump on first
                post-VMD 0x40874070 entry, then C16D_DONE to stop the gate. */
             if (g_C16VmdChk != 0u && g_C16DDone == 0u &&
@@ -23016,7 +23180,9 @@ static const UINT32 Ranges[8][2] = {
             Current >= 0x40B60000u && Current < 0x40B6D000u) {
             UINT32 R24 = g_PpcContext.Gpr[24] & 0xFFFFFFFFu;
             if (R24 != g_C16LastR24) {
+#if 0
                 UINT32 Sl = g_C16RingIdx & 31u;
+#endif
                 g_C16LastR24 = R24;
                 if (g_C16PostLog < 40u && R24 != 0x40807BD2u && R24 != 0x40807BD4u &&
                     R24 != 0x40807BD6u && R24 != 0x40807BD8u && R24 != 0x40807BDAu &&
@@ -23027,12 +23193,14 @@ static const UINT32 Ranges[8][2] = {
                            (UINT32)g_PpcContext.Gpr[21], (UINT32)g_PpcContext.Gpr[22]);
                     g_C16PostLog++;
                 }
+#if 0 /* H-C862: disable hot C16Ring write */
                 g_C16RingR24[Sl] = R24;
                 g_C16RingCur[Sl] = Current;
                 g_C16RingR27[Sl] = g_PpcContext.Gpr[27] & 0xFFFFFFFFu;
                 g_C16RingR28[Sl] = g_PpcContext.Gpr[28] & 0xFFFFFFFFu;
                 g_C16RingR7[Sl]  = g_PpcContext.Gpr[7] & 0xFFFFFFFFu;
                 g_C16RingIdx++;
+#endif
                 if (R24 == 0x007FF580u && g_C16F580Cnt < 4u) {
                     UINT32 Sp5 = (UINT32)g_PpcContext.Gpr[1];
                     Print (L"C16F580[%u] cnt=%u sp=%08x cur=%08x lr=%08x r27=%08x d0=%08x d1=%08x d3=%08x a0=%08x a1=%08x\n",
@@ -23283,7 +23451,15 @@ static const UINT32 Ranges[8][2] = {
         // whether the installer is ever reached.
         if (g_C16PostMmArm != 0u && g_C16NkBankReady != 0u && (Executed & 0x3FFu) == 0u) {
             UINT32 Tm560 = CpuRead32 (0x0560u);
-            if (Tm560 == 0x4080E552u) {
+            if (Tm560 != 0x4080E552u && g_C16TickArm != 0u && g_C16TmInstDone == 0u) {
+                g_C16TmInstDone = 1u;
+                Print (L"C16TM_INST tm560=%08x tm564=%08x tm568=%08x ticks=%08x\n",
+                       Tm560, CpuRead32 (0x0564u), CpuRead32 (0x0568u),
+                       CpuRead32 (0x016Au));
+            }
+            /* H-C863: keep advancing low-mem Ticks (0x016A) after TimeMgr installs
+               (no 60 Hz VIA VBL interrupt yet), so USL 1s waits expire naturally. */
+            if (Tm560 == 0x4080E552u || g_C16TickArm != 0u) {
                 UINT32 Tb = (UINT32)g_PpcContext.TimeBaseL;
                 if (g_C16TickArm == 0u) {
                     g_C16TickArm = 1u;
@@ -23297,11 +23473,6 @@ static const UINT32 Ranges[8][2] = {
                         CpuWrite32 (0x016Au, CpuRead32 (0x016Au) + Inc);
                     }
                 }
-            } else if (g_C16TickArm != 0u && g_C16TmInstDone == 0u) {
-                g_C16TmInstDone = 1u;
-                Print (L"C16TM_INST tm560=%08x tm564=%08x tm568=%08x ticks=%08x\n",
-                       Tm560, CpuRead32 (0x0564u), CpuRead32 (0x0568u),
-                       CpuRead32 (0x016Au));
             }
         }
         if (g_C16PostMmArm != 0u && g_C16InNkDepth == 0u && g_C16DelayCnt < 16u &&
