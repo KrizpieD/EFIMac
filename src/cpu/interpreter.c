@@ -739,6 +739,16 @@ static VOID C16RecordSlotWrite (BOOLEAN IsEA, UINT32 Addr, UINT32 Pa, UINT8 OldB
     L->Addr = Addr; L->Pa = Pa; L->VO = R->VO;
 }
 
+static UINT32 g_C16H897FbCnt = 0;
+static UINT32 g_C16H898Cur[16];
+static UINT32 g_C16H898Lr[16];
+static UINT32 g_C16H898R3[16];
+static UINT32 g_C16H898R4[16];
+static UINT32 g_C16H898Ex[16];
+static UINT32 g_C16H898N = 0;
+static UINT32 g_C16H899TsgCnt = 0;
+static UINT32 g_C16H899TotBlr = 0;
+static UINT32 g_C16H900ThrowCnt = 0;
 static VOID
 PpcDefaultWriteByte (
     IN UINT32 Address,
@@ -746,6 +756,18 @@ PpcDefaultWriteByte (
     )
 {
     UINTN I;
+    if (g_PpcContext.Pc != 0u && g_PpcContext.Lr != 0xDEADBEEFu &&
+        g_C16H897FbCnt < 16u &&
+        ((Address >= 0x10000000u && Address < 0x40000000u) || Address >= 0x80000000u) &&
+        (Address & 0xFF000000u) != 0xF3000000u &&
+        (Address & 0xFFFFF000u) != 0x68FFE000u &&
+        (Address & 0xFFFFF000u) != 0x68FFF000u &&
+        (Address & 0xFFFFF000u) != 0x68FF9000u) {
+        Print (L"C16H897_FB[%u] addr=%08x val=%02x pc=%08x lr=%08x\n",
+               g_C16H897FbCnt, Address, Value, g_PpcContext.Pc,
+               (UINT32)g_PpcContext.Lr);
+        g_C16H897FbCnt++;
+    }
     if (C16SlotPreFilter(Address)) {
         C16RecordSlotWrite(FALSE, Address, Address, C16PhysRead8(Address), Value);
     }
@@ -1158,7 +1180,6 @@ static UINT32 g_C16H882Cnt = 0;
 static UINT32 g_C16H888Cnt = 0;
 static UINT32 g_C16H889Cnt = 0;
 static UINT32 g_C16H896Arm = 0;
-static UINT32 g_C16H896ErrCnt = 0;
 static UINT32 g_C16H896FinderHit = 0;
 static UINT32 g_C16IfetchTag[16384];
 static UINT32 g_C16IfetchVal[16384];
@@ -6144,8 +6165,12 @@ CpuWrite32(0x0000B204, 0x40B67B60);  // ECB+0x104 HandlerReturn = DR dispatch
                     g_C16H888Cnt = 0u;
                     g_C16H889Cnt = 0u;
                     g_C16H896Arm = 0u;
-                    g_C16H896ErrCnt = 0u;
                     g_C16H896FinderHit = 0u;
+                    g_C16H897FbCnt = 0u;
+                    g_C16H898N = 0u;
+                    g_C16H899TsgCnt = 0u;
+                    g_C16H899TotBlr = 0u;
+                    g_C16H900ThrowCnt = 0u;
                     g_C16VmdRet = 0u;
                     g_C16H818Done = 0u;
                     g_C16H818LastA4 = 0u;
@@ -14460,6 +14485,62 @@ static UINT32 RegSyscallSeen = 0;
                    (UINT32)Executed, (UINT32)g_PpcContext.Gpr[24],
                    (UINT32)g_PpcContext.Gpr[16], (UINT32)g_PpcContext.Gpr[17],
                    (UINT32)g_PpcContext.Gpr[8], (UINT32)g_PpcContext.Gpr[1]);
+            if (Executed == 140000000u) {
+                UINT32 GdH = CpuRead32 (0x08A4u);
+                UINT32 Gd  = (GdH >= 0x100u && GdH < 0x10000000u) ? CpuRead32 (GdH) : 0u;
+                UINT32 PmH = (Gd >= 0x100u && Gd < 0x10000000u) ? CpuRead32 (Gd + 0x16u) : 0u;
+                UINT32 Pm  = (PmH >= 0x100u && PmH < 0x10000000u) ? CpuRead32 (PmH) : 0u;
+                if (Gd >= 0x100u && Pm >= 0x100u) {
+                    UINT16 SW = 1024u, SH = 768u;
+                    PPC_FRAMEBUFFER_INFO Fb903;
+                    if (!EFI_ERROR (PpcGetFrameBufferInfo (&Fb903))) {
+                        SW = (UINT16)Fb903.Width;
+                        SH = (UINT16)Fb903.Height;
+                    }
+                    CpuWrite16 (Gd + 0x04u, 2u);                  /* gdType = directType */
+                    CpuWrite16 (Gd + 0x14u, (UINT16)(CpuRead16 (Gd + 0x14u) | 0xE801u));
+                    CpuWrite16 (Gd + 0x22u, 0u);                  /* gdRect.top */
+                    CpuWrite16 (Gd + 0x24u, 0u);                  /* gdRect.left */
+                    CpuWrite16 (Gd + 0x26u, SH);                  /* gdRect.bottom */
+                    CpuWrite16 (Gd + 0x28u, SW);                  /* gdRect.right */
+                    CpuWrite32 (Gd + 0x2Au, 0x00000080u);         /* gdMode = 32-bit */
+                    CpuWrite32 (Pm + 0x00u, NAT_QD_SCREEN_BASE);  /* baseAddr */
+                    CpuWrite16 (Pm + 0x04u, (UINT16)((SW * 4u) | 0x8000u));
+                    CpuWrite16 (Pm + 0x06u, 0u);
+                    CpuWrite16 (Pm + 0x08u, 0u);
+                    CpuWrite16 (Pm + 0x0Au, SH);
+                    CpuWrite16 (Pm + 0x0Cu, SW);
+                    CpuWrite16 (Pm + 0x1Eu, 16u);                 /* pixelType RGBDirect */
+                    CpuWrite16 (Pm + 0x20u, 32u);                 /* pixelSize 32 */
+                    CpuWrite16 (Pm + 0x22u, 3u);                  /* cmpCount */
+                    CpuWrite16 (Pm + 0x24u, 8u);                  /* cmpSize */
+                    CpuWrite32 (0x0824u, NAT_QD_SCREEN_BASE);     /* ScrnBase */
+                    CpuWrite32 (0x0898u, NAT_QD_SCREEN_BASE);     /* ScrnBase copy */
+                    Print (L"C16H903_SET gd=%08x pm=%08x -> base=%08x %ux%ux32 rb=%04x\n",
+                           Gd, Pm, NAT_QD_SCREEN_BASE, (UINT32)SW, (UINT32)SH,
+                           (UINT32)((SW * 4u) | 0x8000u));
+                }
+            }
+            if (Executed == 150000000u || Executed == 200000000u) {
+                UINT32 Scrn = CpuRead32 (0x0824u);
+                UINT32 GdH  = CpuRead32 (0x08A4u);
+                UINT32 Gd   = (GdH >= 0x100u && GdH < 0x10000000u) ? CpuRead32 (GdH) : 0u;
+                UINT32 PmH  = (Gd >= 0x100u && Gd < 0x10000000u) ? CpuRead32 (Gd + 0x16u) : 0u;
+                UINT32 Pm   = (PmH >= 0x100u && PmH < 0x10000000u) ? CpuRead32 (PmH) : 0u;
+                UINT32 FbNz = 0u, Off;
+                for (Off = 0u; Off < 1024u * 768u * 4u; Off += 4u) {
+                    if (CpuRead32 (NAT_QD_SCREEN_BASE + Off) != 0u) { FbNz++; }
+                }
+                Print (L"C16H903_CHK exec=%u scrn=%08x gd=%08x pm=%08x pmb=%08x psize=%u fb_w=%u fb_nz=%u\n",
+                       (UINT32)Executed, Scrn, Gd, Pm,
+                       (Pm >= 0x100u) ? CpuRead32 (Pm) : 0u,
+                       (Pm >= 0x100u) ? (UINT32)CpuRead16 (Pm + 0x20u) : 0u,
+                       g_C16H897FbCnt, FbNz);
+                if (Executed == 200000000u) {
+                    Print (L"C16H903_DONE exec=%u fb_w=%u fb_nz=%u\n",
+                           (UINT32)Executed, g_C16H897FbCnt, FbNz);
+                }
+            }
         }
         if (g_C16H850Done != 0u && Current == 0x00CEEAECu &&
             (UINT32)g_PpcContext.Lr == 0x00CEB83Cu) {
@@ -14578,19 +14659,41 @@ static UINT32 RegSyscallSeen = 0;
                        (UINT32)Executed, Current, (UINT32)g_PpcContext.Lr,
                        (UINT32)g_PpcContext.Gpr[3], (UINT32)g_PpcContext.Gpr[4]);
             }
-            if (Instr == 0x4E800020u && Current >= 0x00100000u && Current < 0x02000000u) {
-                UINT32 R3e = (UINT32)g_PpcContext.Gpr[3];
-                if (R3e >= 0xFFFF8000u && R3e != 0xFFFFFFFFu && g_C16H896ErrCnt < 16u) {
-                    Print (L"C16H896_ERR[%u] exec=%u cur=%08x lr=%08x r3=%08x(%d) r4=%08x r5=%08x\n",
-                           g_C16H896ErrCnt, (UINT32)Executed, Current, (UINT32)g_PpcContext.Lr,
-                           R3e, (INT32)R3e, (UINT32)g_PpcContext.Gpr[4], (UINT32)g_PpcContext.Gpr[5]);
-                    g_C16H896ErrCnt++;
-                    if (g_C16H896ErrCnt == 16u) {
-                        g_C16H896Arm = 2u;
-                        Print (L"C16H896_DONE errs=16 finder=%u exec=%u\n",
-                               g_C16H896FinderHit, (UINT32)Executed);
-                    }
+            if (Current == 0x00F0CF44u && g_C16H900ThrowCnt < 16u) {
+                Print (L"C16H900_THROW[%u] exec=%u err=%d info=%08x lr=%08x\n",
+                       g_C16H900ThrowCnt, (UINT32)Executed, (INT32)g_PpcContext.Gpr[3],
+                       (UINT32)g_PpcContext.Gpr[4], (UINT32)g_PpcContext.Lr);
+                g_C16H900ThrowCnt++;
+            }
+            if (Current == 0x00F12988u || Current == 0x00F128B0u) {
+                UINT32 Cnt = (g_C16H899TsgCnt < 8u) ? g_C16H899TsgCnt : 8u;
+                UINT32 Start = (g_C16H899TsgCnt < 8u) ? 0u : (g_C16H899TsgCnt - 8u);
+                UINT32 I;
+                for (I = 0u; I < Cnt; I++) {
+                    UINT32 S = (Start + I) & 7u;
+                    Print (L"C16H900_TSG[%u] exec=%u r3=%08x task=%08x thd=%08x st=%u\n",
+                           I, g_C16H898Ex[S], g_C16H898R3[S], g_C16H898Cur[S],
+                           g_C16H898R4[S], g_C16H898Lr[S]);
                 }
+                Print (L"C16H900_EXIT kind=%s exec=%u r3=%08x lr=%08x throws=%u tsg=%u\n",
+                       (Current == 0x00F12988u) ? L"ExitToShell" : L"SysError",
+                       (UINT32)Executed, (UINT32)g_PpcContext.Gpr[3],
+                       (UINT32)g_PpcContext.Lr, g_C16H900ThrowCnt, g_C16H899TsgCnt);
+                Print (L"C16H900_DONE exit=1 blr=%u throws=%u tsg=%u fb=%u exec=%u\n",
+                       g_C16H899TotBlr, g_C16H900ThrowCnt, g_C16H899TsgCnt,
+                       g_C16H897FbCnt, (UINT32)Executed);
+            }
+            if (Current == 0x00DA7F18u) {
+                UINT32 S = g_C16H899TsgCnt & 7u;
+                g_C16H898Ex[S]  = (UINT32)Executed;
+                g_C16H898R3[S]  = (UINT32)g_PpcContext.Gpr[3];
+                g_C16H898Cur[S] = CpuRead32 ((UINT32)g_PpcContext.Gpr[31]);
+                g_C16H898R4[S]  = (UINT32)g_PpcContext.Gpr[30];
+                g_C16H898Lr[S]  = (UINT32)CpuRead16 ((UINT32)g_PpcContext.Gpr[1] + 0x38u);
+                g_C16H899TsgCnt++;
+            }
+            if (Instr == 0x4E800020u && Current >= 0x00D97570u && Current < 0x00F69570u) {
+                g_C16H899TotBlr++;
             }
         }
         if (g_C16H850Done != 0u && g_C16H855Cnt == 0u &&
@@ -18456,7 +18559,7 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
         // Guest -> host display: periodically copy the guest framebuffer window
         // (which the virtual screen device points the guest's QuickDraw at) up
         // to the real GOP framebuffer.
-        if (g_DrNativeHandoff != 0 && (Executed & 0xFFFFFu) == 0x00000u) {
+        if ((g_DrNativeHandoff != 0 || g_C16H897FbCnt != 0u) && (Executed & 0xFFFFFu) == 0x00000u) {
             PpcGraphicsBlitToDisplay();
         }
         if (g_C4ScreenInstalled != 0u && g_C4FramebufferWrites != 0u &&
@@ -22424,9 +22527,19 @@ static const UINT32 Ranges[8][2] = {
                         Print (L"C16H896_ARM exec=%u last_pos=%08x last_req=%u\n",
                                (UINT32)Executed, Pos, Req);
                     } else if (g_C16CdReadCnt == 2557u && g_C16H896Arm == 1u) {
+                        UINT32 Cnt = (g_C16H899TsgCnt < 8u) ? g_C16H899TsgCnt : 8u;
+                        UINT32 Start = (g_C16H899TsgCnt < 8u) ? 0u : (g_C16H899TsgCnt - 8u);
+                        UINT32 I;
                         g_C16H896Arm = 2u;
-                        Print (L"C16H896_DONE errs=%u finder=%u exec=%u (cd=2557)\n",
-                               g_C16H896ErrCnt, g_C16H896FinderHit, (UINT32)Executed);
+                        for (I = 0u; I < Cnt; I++) {
+                            UINT32 S = (Start + I) & 7u;
+                            Print (L"C16H900_TSG[%u] exec=%u r3=%08x task=%08x thd=%08x st=%u\n",
+                                   I, g_C16H898Ex[S], g_C16H898R3[S], g_C16H898Cur[S],
+                                   g_C16H898R4[S], g_C16H898Lr[S]);
+                        }
+                        Print (L"C16H900_DONE exit=0 blr=%u throws=%u tsg=%u fb=%u pos=%08x req=%u exec=%u\n",
+                               g_C16H899TotBlr, g_C16H900ThrowCnt, g_C16H899TsgCnt, g_C16H897FbCnt,
+                               Pos, Req, (UINT32)Executed);
                     }
                 } else if (Slot == 0x68FF9240u) {
                     UINT16 Cs = (UINT16)CpuRead16 (Pb + 0x1Au);
