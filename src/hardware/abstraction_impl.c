@@ -2,6 +2,7 @@
 #include <efi.h>
 #include <efilib.h>
 #include <efinet.h>
+#include <efipoint.h>
 #include "memory/manager.h"
 #include "cpu/translation.h"
 
@@ -818,6 +819,181 @@ PpcReadDiskBlock (
     UINT32 MediaId = Bio->Media->MediaId;
 
     return Bio->ReadBlocks(Bio, MediaId, Lba, BufferSize, Buffer);
+}
+
+EFI_STATUS
+PpcWriteDiskBlock (
+    IN  UINTN   Index,
+    IN  EFI_LBA Lba,
+    IN  UINTN   BufferSize,
+    IN  VOID*   Buffer
+    )
+{
+    EFI_BLOCK_IO_PROTOCOL* Bio;
+    EFI_STATUS Status;
+
+    if (Buffer == NULL) {
+        return EFI_INVALID_PARAMETER;
+    }
+    if (Index >= g_BlockDeviceCount || g_BlockDevices == NULL) {
+        return EFI_INVALID_PARAMETER;
+    }
+
+    Bio = g_BlockDevices[Index];
+    if (Bio == NULL || Bio->Media == NULL || !Bio->Media->MediaPresent) {
+        return EFI_NO_MEDIA;
+    }
+    if (Bio->Media->ReadOnly) {
+        return EFI_WRITE_PROTECTED;
+    }
+
+    Status = Bio->WriteBlocks(Bio, Bio->Media->MediaId, Lba, BufferSize, Buffer);
+    if (!EFI_ERROR(Status) && Bio->FlushBlocks != NULL) {
+        Bio->FlushBlocks(Bio);
+    }
+    return Status;
+}
+
+#define PPC_MAX_POINTERS 8u
+static EFI_SIMPLE_POINTER_PROTOCOL* g_SimplePointers[PPC_MAX_POINTERS];
+static UINTN g_SimplePointerCount = 0;
+static EFI_ABSOLUTE_POINTER_PROTOCOL* g_AbsPointer = NULL;
+static BOOLEAN g_AbsHasPrev = FALSE;
+static UINT64 g_AbsPrevX = 0;
+static UINT64 g_AbsPrevY = 0;
+static BOOLEAN g_SimplePointerProbed = FALSE;
+static BOOLEAN g_PtrStatusLogged = FALSE;
+
+BOOLEAN
+EFIAPI
+PpcPollPointer (
+    OUT INT32*   DeltaX,
+    OUT INT32*   DeltaY,
+    OUT BOOLEAN* LeftButton,
+    OUT BOOLEAN* RightButton
+    )
+{
+    UINTN I;
+
+    if (!g_SimplePointerProbed) {
+        EFI_GUID PtrGuid = EFI_SIMPLE_POINTER_PROTOCOL_GUID;
+        EFI_GUID AbsGuid = EFI_ABSOLUTE_POINTER_PROTOCOL_GUID;
+        EFI_HANDLE* Handles = NULL;
+        UINTN HandleCount = 0;
+        g_SimplePointerProbed = TRUE;
+        if (BS != NULL &&
+            !EFI_ERROR(BS->LocateHandleBuffer(ByProtocol, &PtrGuid, NULL, &HandleCount, &Handles)) &&
+            Handles != NULL) {
+            for (I = 0; I < HandleCount && g_SimplePointerCount < PPC_MAX_POINTERS; I++) {
+                EFI_SIMPLE_POINTER_PROTOCOL* Ptr = NULL;
+                if (!EFI_ERROR(BS->HandleProtocol(Handles[I], &PtrGuid, (VOID**)&Ptr)) && Ptr != NULL) {
+                    if (Ptr->Reset != NULL) {
+                        Ptr->Reset(Ptr, FALSE);
+                    }
+                    g_SimplePointers[g_SimplePointerCount++] = Ptr;
+                }
+            }
+            BS->FreePool(Handles);
+        }
+        if (BS != NULL &&
+            !EFI_ERROR(BS->LocateProtocol(&AbsGuid, NULL, (VOID**)&g_AbsPointer)) &&
+            g_AbsPointer != NULL) {
+            if (g_AbsPointer->Reset != NULL) {
+                g_AbsPointer->Reset(g_AbsPointer, FALSE);
+            }
+        }
+        Print(L"Input: %u SimplePointer, %u AbsolutePointer connected\n",
+              (UINT32)g_SimplePointerCount, (g_AbsPointer != NULL) ? 1u : 0u);
+    }
+
+    if (g_AbsPointer != NULL && g_AbsPointer->GetState != NULL) {
+        EFI_ABSOLUTE_POINTER_STATE AState;
+        if (!EFI_ERROR(g_AbsPointer->GetState(g_AbsPointer, &AState))) {
+            UINT64 MaxX = (g_AbsPointer->Mode != NULL && g_AbsPointer->Mode->AbsoluteMaxX > 0u)
+                          ? g_AbsPointer->Mode->AbsoluteMaxX : 0x7FFFu;
+            UINT64 MaxY = (g_AbsPointer->Mode != NULL && g_AbsPointer->Mode->AbsoluteMaxY > 0u)
+                          ? g_AbsPointer->Mode->AbsoluteMaxY : 0x7FFFu;
+            UINT64 W = (g_HardwareContext.GuestFbWidth > 0u) ? g_HardwareContext.GuestFbWidth : 1024u;
+            UINT64 H = (g_HardwareContext.GuestFbHeight > 0u) ? g_HardwareContext.GuestFbHeight : 768u;
+            UINT64 Sx = (AState.CurrentX * (W - 1u)) / MaxX;
+            UINT64 Sy = (AState.CurrentY * (H - 1u)) / MaxY;
+            if (!g_AbsHasPrev) {
+                g_AbsHasPrev = TRUE;
+                g_AbsPrevX = Sx;
+                g_AbsPrevY = Sy;
+            }
+            if (DeltaX != NULL) { *DeltaX = (INT32)((INT64)Sx - (INT64)g_AbsPrevX); }
+            if (DeltaY != NULL) { *DeltaY = (INT32)((INT64)Sy - (INT64)g_AbsPrevY); }
+            g_AbsPrevX = Sx;
+            g_AbsPrevY = Sy;
+            if (LeftButton != NULL)  { *LeftButton  = (AState.ActiveButtons & EFI_ABSP_TouchActive) != 0u; }
+            if (RightButton != NULL) { *RightButton = (AState.ActiveButtons & EFI_ABS_AltActive) != 0u; }
+            return TRUE;
+        }
+    }
+
+    for (I = 0; I < g_SimplePointerCount; I++) {
+        EFI_SIMPLE_POINTER_PROTOCOL* Ptr = g_SimplePointers[I];
+        EFI_SIMPLE_POINTER_STATE State;
+        EFI_STATUS St;
+        if (Ptr == NULL || Ptr->GetState == NULL) {
+            continue;
+        }
+        St = Ptr->GetState(Ptr, &State);
+        if (!g_PtrStatusLogged) {
+            g_PtrStatusLogged = TRUE;
+            Print(L"Input: ptr[0] status=%r res=(%lu,%lu)\n", St,
+                  (Ptr->Mode != NULL) ? (UINT64)Ptr->Mode->ResolutionX : 0ULL,
+                  (Ptr->Mode != NULL) ? (UINT64)Ptr->Mode->ResolutionY : 0ULL);
+        }
+        if (EFI_ERROR(St)) {
+            continue;
+        }
+        if (DeltaX != NULL) {
+            INT64 Dx = State.RelativeMovementX;
+            if (Ptr->Mode != NULL && Ptr->Mode->ResolutionX > 1u) {
+                Dx = (Dx * 4) / (INT64)Ptr->Mode->ResolutionX;
+                if (Dx == 0 && State.RelativeMovementX != 0) {
+                    Dx = (State.RelativeMovementX > 0) ? 1 : -1;
+                }
+            }
+            *DeltaX = (INT32)Dx;
+        }
+        if (DeltaY != NULL) {
+            INT64 Dy = State.RelativeMovementY;
+            if (Ptr->Mode != NULL && Ptr->Mode->ResolutionY > 1u) {
+                Dy = (Dy * 4) / (INT64)Ptr->Mode->ResolutionY;
+                if (Dy == 0 && State.RelativeMovementY != 0) {
+                    Dy = (State.RelativeMovementY > 0) ? 1 : -1;
+                }
+            }
+            *DeltaY = (INT32)Dy;
+        }
+        if (LeftButton != NULL)  { *LeftButton  = State.LeftButton; }
+        if (RightButton != NULL) { *RightButton = State.RightButton; }
+        return TRUE;
+    }
+    return FALSE;
+}
+
+BOOLEAN
+EFIAPI
+PpcPollKey (
+    OUT UINT16* ScanCode,
+    OUT UINT16* UnicodeChar
+    )
+{
+    EFI_INPUT_KEY Key;
+
+    if (ST == NULL || ST->ConIn == NULL || ST->ConIn->ReadKeyStroke == NULL) {
+        return FALSE;
+    }
+    if (EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, &Key))) {
+        return FALSE;
+    }
+    if (ScanCode != NULL)    { *ScanCode    = Key.ScanCode; }
+    if (UnicodeChar != NULL) { *UnicodeChar = Key.UnicodeChar; }
+    return TRUE;
 }
 
 EFI_STATUS

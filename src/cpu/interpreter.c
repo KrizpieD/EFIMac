@@ -745,6 +745,143 @@ static UINT32 g_C16H897FbCnt = 0;
 static UINT32 g_C16GuestDrew = 0;
 static UINT32 g_C16SpinnerInit = 0;
 static UINT32 g_C16SpinnerPhase = 0;
+static INT32  g_C17MouseX = 512;
+static INT32  g_C17MouseY = 384;
+static BOOLEAN g_C17MouseBtn = FALSE;
+static UINT32 g_C17MouseLogN = 0;
+static UINT32 g_C17KeyLogN = 0;
+static UINT8 PpcDefaultReadByte (IN UINT32 Address);
+static VOID PpcDefaultWriteByte (IN UINT32 Address, IN UINT8 Value);
+static VOID
+C17WriteBe32 (
+    IN UINT32 Addr,
+    IN UINT32 Val
+    )
+{
+    PpcDefaultWriteByte (Addr + 0u, (UINT8)(Val >> 24));
+    PpcDefaultWriteByte (Addr + 1u, (UINT8)(Val >> 16));
+    PpcDefaultWriteByte (Addr + 2u, (UINT8)(Val >> 8));
+    PpcDefaultWriteByte (Addr + 3u, (UINT8)(Val));
+}
+static UINT32
+C17ReadBe32 (
+    IN UINT32 Addr
+    )
+{
+    return ((UINT32)PpcDefaultReadByte (Addr + 0u) << 24) |
+           ((UINT32)PpcDefaultReadByte (Addr + 1u) << 16) |
+           ((UINT32)PpcDefaultReadByte (Addr + 2u) << 8)  |
+           ((UINT32)PpcDefaultReadByte (Addr + 3u));
+}
+static VOID
+C17WriteBe16 (
+    IN UINT32 Addr,
+    IN UINT16 Val
+    )
+{
+    PpcDefaultWriteByte (Addr + 0u, (UINT8)(Val >> 8));
+    PpcDefaultWriteByte (Addr + 1u, (UINT8)(Val));
+}
+static UINT32 g_C17EvQIdx = 0;
+static VOID
+C17PostOsEvent (
+    IN UINT16 What,
+    IN UINT32 Msg,
+    IN UINT32 Where,
+    IN UINT16 Mods
+    )
+{
+    UINT32 Slot = 0x00FFFE00u + ((g_C17EvQIdx & 15u) * 32u);
+    UINT32 Tail = C17ReadBe32 (0x0150u);
+    UINT32 Ticks = C17ReadBe32 (0x016Au);
+    g_C17EvQIdx++;
+
+    C17WriteBe32 (Slot + 0x00u, 0u);     /* qLink */
+    C17WriteBe16 (Slot + 0x04u, 4u);     /* qType = evType */
+    C17WriteBe16 (Slot + 0x06u, What);   /* evtQWhat */
+    C17WriteBe32 (Slot + 0x08u, Msg);    /* evtQMessage */
+    C17WriteBe32 (Slot + 0x0Cu, Ticks);  /* evtQWhen */
+    C17WriteBe32 (Slot + 0x10u, Where);  /* evtQWhere */
+    C17WriteBe16 (Slot + 0x14u, Mods);   /* evtQModifiers */
+
+    if (Tail == 0u || Tail >= 0x01000000u) {
+        C17WriteBe32 (0x014Cu, Slot);    /* qHead */
+        C17WriteBe32 (0x0150u, Slot);    /* qTail */
+    } else {
+        C17WriteBe32 (Tail + 0x00u, Slot);
+        C17WriteBe32 (0x0150u, Slot);
+    }
+}
+static VOID
+C17PollHostInput (
+    VOID
+    )
+{
+    INT32 Dx = 0, Dy = 0;
+    BOOLEAN Left = FALSE, Right = FALSE;
+    UINT16 Scan = 0, Uni = 0;
+    PPC_FRAMEBUFFER_INFO Fb;
+    INT32 MaxW = 1024, MaxH = 768;
+
+    if (!EFI_ERROR (PpcGetFrameBufferInfo (&Fb))) {
+        if (Fb.Width > 0u)  { MaxW = (INT32)Fb.Width; }
+        if (Fb.Height > 0u) { MaxH = (INT32)Fb.Height; }
+    }
+
+    if (PpcPollPointer (&Dx, &Dy, &Left, &Right)) {
+        BOOLEAN Moved = (Dx != 0 || Dy != 0);
+        BOOLEAN BtnChg = (Left != g_C17MouseBtn);
+        if (Moved || BtnChg) {
+            UINT32 Pt;
+            g_C17MouseX += Dx;
+            g_C17MouseY += Dy;
+            if (g_C17MouseX < 0)     { g_C17MouseX = 0; }
+            if (g_C17MouseX >= MaxW) { g_C17MouseX = MaxW - 1; }
+            if (g_C17MouseY < 0)     { g_C17MouseY = 0; }
+            if (g_C17MouseY >= MaxH) { g_C17MouseY = MaxH - 1; }
+            Pt = (((UINT32)(UINT16)g_C17MouseY) << 16) | (UINT32)(UINT16)g_C17MouseX;
+            C17WriteBe32 (0x0828u, Pt); /* MTemp */
+            C17WriteBe32 (0x082Cu, Pt); /* RawMouse */
+            C17WriteBe32 (0x0830u, Pt); /* Mouse */
+            PpcDefaultWriteByte (0x08CEu, 0xFFu); /* CrsrNew = redraw cursor */
+            PpcDefaultWriteByte (0x08CFu, 0xFFu); /* CrsrCouple = coupled */
+            PpcDefaultWriteByte (0x0172u, Left ? 0x00u : 0x80u); /* MBState (active low) */
+            if (BtnChg) {
+                C17PostOsEvent (Left ? 1u : 2u, 0u, Pt, Left ? 0x0000u : 0x0080u);
+            }
+            g_C17MouseBtn = Left;
+            if (g_C17MouseLogN < 16u) {
+                Print (L"C17_MOUSE[%u] x=%d y=%d btn=%u evqh=%08x evqt=%08x ticks=%08x\n",
+                       g_C17MouseLogN, g_C17MouseX, g_C17MouseY, Left ? 1u : 0u,
+                       C17ReadBe32 (0x014Cu), C17ReadBe32 (0x0150u), C17ReadBe32 (0x016Au));
+                g_C17MouseLogN++;
+            }
+        }
+    }
+
+    if (PpcPollKey (&Scan, &Uni)) {
+        UINT32 Msg = 0u;
+        UINT32 Pt = (((UINT32)(UINT16)g_C17MouseY) << 16) | (UINT32)(UINT16)g_C17MouseX;
+        if (Scan == 0x01u)      { Msg = (0x7Eu << 8) | 0x1Eu; } /* Up */
+        else if (Scan == 0x02u) { Msg = (0x7Du << 8) | 0x1Fu; } /* Down */
+        else if (Scan == 0x03u) { Msg = (0x7Cu << 8) | 0x1Du; } /* Right */
+        else if (Scan == 0x04u) { Msg = (0x7Bu << 8) | 0x1Cu; } /* Left */
+        else if (Uni == 0x0Du)  { Msg = (0x24u << 8) | 0x0Du; } /* Return */
+        else if (Uni == 0x09u)  { Msg = (0x30u << 8) | 0x09u; } /* Tab */
+        else if (Uni == 0x1Bu)  { Msg = (0x35u << 8) | 0x1Bu; } /* Escape */
+        else if (Uni == 0x08u)  { Msg = (0x33u << 8) | 0x08u; } /* Delete */
+        else if (Uni >= 0x20u && Uni <= 0x7Eu) { Msg = (UINT32)(Uni & 0xFFu); }
+        if (Msg != 0u) {
+            C17PostOsEvent (3u /* keyDown */, Msg, Pt, 0x0080u);
+        }
+        if (g_C17KeyLogN < 16u) {
+            Print (L"C17_KEY[%u] scan=%04x uni=%04x msg=%04x evqh=%08x mouse=%08x\n",
+                   g_C17KeyLogN, (UINT32)Scan, (UINT32)Uni, Msg,
+                   C17ReadBe32 (0x014Cu), C17ReadBe32 (0x0830u));
+            g_C17KeyLogN++;
+        }
+    }
+}
 static VOID
 C16HostSpinnerTick (
     VOID
@@ -18631,6 +18768,9 @@ Print(L"  NATIVE-HANDOFF resume fork entry 0x%08x: GetQDGlobals "
         // Guest -> host display: periodically copy the guest framebuffer window
         // (which the virtual screen device points the guest's QuickDraw at) up
         // to the real GOP framebuffer.
+        if (g_C16GuestDrew != 0u && (Executed & 0x3FFFu) == 0x00000u) {
+            C17PollHostInput();
+        }
         if ((Executed & 0xFFFFFu) == 0x00000u) {
             if (g_C16H897FbCnt != 0u) {
                 g_C16GuestDrew = 1u;

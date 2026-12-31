@@ -387,6 +387,43 @@ PpcReadDiskBlock (
     );
 
 /**
+  Write one or more blocks to a UEFI Block I/O device by index.
+  Returns EFI_WRITE_PROTECTED if the media is read-only.
+**/
+EFI_STATUS
+EFIAPI
+PpcWriteDiskBlock (
+    IN  UINTN   Index,
+    IN  EFI_LBA Lba,
+    IN  UINTN   BufferSize,
+    IN  VOID*   Buffer
+    );
+
+/**
+  Non-blocking poll of the UEFI Simple Pointer Protocol (mouse/trackpad).
+  Returns TRUE if new pointer state was read.
+**/
+BOOLEAN
+EFIAPI
+PpcPollPointer (
+    OUT INT32*   DeltaX,
+    OUT INT32*   DeltaY,
+    OUT BOOLEAN* LeftButton,
+    OUT BOOLEAN* RightButton
+    );
+
+/**
+  Non-blocking poll of the UEFI Simple Text Input Protocol (keyboard).
+  Returns TRUE if a keystroke was read.
+**/
+BOOLEAN
+EFIAPI
+PpcPollKey (
+    OUT UINT16* ScanCode,
+    OUT UINT16* UnicodeChar
+    );
+
+/**
   Get information about the real UEFI Simple Network Protocol interfaces.
   @param[out] Info  Network information structure
   @retval EFI_STATUS
