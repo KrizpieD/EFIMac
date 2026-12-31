@@ -695,6 +695,7 @@ static UINT32 C16PhysRead32 (UINT32 A)
 {
     return (C16PhysRead16(A) << 16) | C16PhysRead16(A + 2u);
 }
+#if 0 /* H-C906: retired hot per-byte write probes */
 static int C16SlotIndex (UINT32 A)
 {
     UINTN S;
@@ -738,6 +739,7 @@ static VOID C16RecordSlotWrite (BOOLEAN IsEA, UINT32 Addr, UINT32 Pa, UINT8 OldB
     L->Pc = R->Pc; L->Lr = R->Lr; L->R24 = R->R24;
     L->Addr = Addr; L->Pa = Pa; L->VO = R->VO;
 }
+#endif
 
 static UINT32 g_C16H897FbCnt = 0;
 static UINT32 g_C16GuestDrew = 0;
@@ -927,6 +929,20 @@ PpcSearchPteg (
     }
     return FALSE;
 }
+typedef struct {
+    UINT32 Tag;
+    UINT32 PhysPage;
+    UINT32 Gen;
+} PPC_TLB_ENTRY;
+static PPC_TLB_ENTRY g_PpcTlb[256];
+static UINT32 g_PpcTlbGen = 1u;
+static inline VOID PpcTlbFlush (VOID) {
+    g_PpcTlbGen++;
+    if (g_PpcTlbGen == 0u) {
+        g_PpcTlbGen = 1u;
+        ZeroMem(g_PpcTlb, sizeof(g_PpcTlb));
+    }
+}
 // Translate a logical (effective) address to a physical one. Returns TRUE on
 // a successful BAT or page-table hit, FALSE on a miss.
 BOOLEAN
@@ -938,6 +954,7 @@ PpcTranslateEffective (
 {
     UINT32  ArrayBase, MsrPr, AccessBits, SrVal, PageIndex, PtegHash1, Vsid;
     UINT32  PteWord2 = 0;
+    UINT32  PageBase, Tag, Idx, ResultPa;
     UINTN   I;
     if (Pa == NULL) {
         return FALSE;
@@ -949,15 +966,26 @@ PpcTranslateEffective (
                 : !(g_PpcContext.Msr & PPC_MSR_DR)) {
         return FALSE;
     }
+    MsrPr    = (g_PpcContext.Msr & PPC_MSR_PR) ? 1u : 0u;
+    PageBase = La & 0xFFFFF000u;
+    Tag      = PageBase | MsrPr | (IsInstr ? 2u : 0u);
+    Idx      = (La >> 12) & 0xFFu;
+    if (g_PpcTlb[Idx].Gen == g_PpcTlbGen && g_PpcTlb[Idx].Tag == Tag) {
+        *Pa = g_PpcTlb[Idx].PhysPage | (La & 0x00000FFFu);
+        return TRUE;
+    }
     // --- BAT translation ---
     ArrayBase  = IsInstr ? 0 : 8;
-    MsrPr      = (g_PpcContext.Msr & PPC_MSR_PR) ? 1 : 0;
     AccessBits = (MsrPr == 0) ? 0x2 : 0x1;   // supervisor vs user
     for (I = 0; I < 8; I++) {
         PPC_BAT_ENTRY* E = &g_PpcContext.Bat[ArrayBase + I];
         if ((E->Access & AccessBits) != 0 &&
             ((La & E->HiMask) == E->Bepi)) {
-            *Pa = E->PhysHi | (La & ~E->HiMask);
+            ResultPa = E->PhysHi | (PageBase & ~E->HiMask);
+            g_PpcTlb[Idx].Tag      = Tag;
+            g_PpcTlb[Idx].PhysPage = ResultPa;
+            g_PpcTlb[Idx].Gen      = g_PpcTlbGen;
+            *Pa = ResultPa | (La & 0x00000FFFu);
             return TRUE;
         }
     }
@@ -982,7 +1010,11 @@ PpcTranslateEffective (
             return FALSE;   // translation miss -> DSI/ISI
         }
     }
-    *Pa = ((PteWord2 & 0xFFFFF000) | (La & 0x00000FFF));
+    ResultPa = (PteWord2 & 0xFFFFF000u);
+    g_PpcTlb[Idx].Tag      = Tag;
+    g_PpcTlb[Idx].PhysPage = ResultPa;
+    g_PpcTlb[Idx].Gen      = g_PpcTlbGen;
+    *Pa = ResultPa | (La & 0x00000FFFu);
     return TRUE;
 }
 // Data-access wrappers: translate effective->physical when MSR[DR] is set
@@ -1231,8 +1263,6 @@ static UINT32 g_C16CdRReq[8];
 static UINT32 g_C16CdRBuf[8];
 static UINT32 g_C16CdRW0[8];
 static UINT32 g_C16IdlDumped = 0;
-static UINT32 g_C16B288N = 0;
-static UINT32 g_C16Eff0W = 0;
 static UINT32 g_C16H718Arm = 0;
 static UINT32 g_C16H718Done = 0;
 static UINT32 g_C16H718Last = 0;
@@ -1281,64 +1311,16 @@ PpcMmuWriteByte (
     )
 {
     UINT32 Pa;
-    if (C16SlotPreFilter(Ea)) {
-        UINT32 PaEff = Ea;
-        if ((g_PpcContext.Msr & PPC_MSR_DR) != 0) {
-            UINT32 TmpPa;
-            if (PpcTranslateEffective(Ea, FALSE, &TmpPa)) { PaEff = TmpPa; }
+    if (g_C4ScreenInstalled != 0u) {
+        if ((Ea == 0x00000BAAu || Ea == 0x00000BABu) && g_C15MbarWLog < 16u) {
+            g_C15MbarWLog++;
+            Print(L"  C15MBARW[%u] src=ppc [%08x]=%02x pc=%08x lr=%08x\n",
+                  g_C15MbarWLog - 1u, Ea, Value, g_PpcContext.Pc,
+                  g_PpcContext.Lr & 0xFFFFFFFFu);
         }
-        C16RecordSlotWrite(TRUE, Ea, PaEff, PpcMmuReadByte(Ea), Value);
-    }
-    // EA100K: effective-address watch for the low 68K stack window. The
-    // physical-address watch (STK100W) can miss stores that translate via
-    // SDR1, so log the effective address too, including whether DR was on.
-    {
-        static UINT32 Ea100N = 0;
-        if (Ea >= 0x0000FFC0u && Ea < 0x00010040u && Ea100N < 48) {
-            Ea100N++;
-            Print(L"  EA100K[%u] [%08x]=%02x pc=%08x dr=%u sdr1=%08x r1=%08x\n",
-                  Ea100N - 1, Ea, Value, g_PpcContext.Pc,
-                  (g_PpcContext.Msr & PPC_MSR_DR) ? 1u : 0u,
-                  g_PpcContext.Sdr1, g_PpcContext.Gpr[1] & 0xFFFFFFFFu);
+        if (Ea >= 0x18000000u && Ea < 0x18800000u) {
+            g_C4FramebufferWrites++;
         }
-    }
-    if (g_C4ScreenInstalled != 0u &&
-        (Ea == 0x00000BAAu || Ea == 0x00000BABu) &&
-        g_C15MbarWLog < 16u) {
-        g_C15MbarWLog++;
-        Print(L"  C15MBARW[%u] src=ppc [%08x]=%02x pc=%08x lr=%08x\n",
-              g_C15MbarWLog - 1u, Ea, Value, g_PpcContext.Pc,
-              g_PpcContext.Lr & 0xFFFFFFFFu);
-    }
-    if (g_C4ScreenInstalled != 0u &&
-        Ea >= 0x18000000u && Ea < 0x18800000u) {
-        g_C4FramebufferWrites++;
-        if (g_C4FramebufferWrites <= 8u) {
-            Print(L"  FBWRITE[%u] [%08x]=%02x pc=%08x\n",
-                  (UINTN)g_C4FramebufferWrites - 1, (UINTN)Ea, (UINTN)Value,
-                  (UINTN)g_PpcContext.Pc);
-        }
-    }
-    if (g_C16Eff0W < 8u && Ea >= 0x68FFEFF0u && Ea < 0x68FFEFF4u) {
-        g_C16Eff0W++;
-    }
-    if (g_C16W2888N >= 12u && g_C16B288N < 40u &&
-        Ea >= 0x00002887u && Ea < 0x00002890u) {
-        g_C16B288N++;
-    }
-    if (g_C16Arm != 0u && g_C16W28D7N < 16u &&
-        Ea >= 0x00028D70u && Ea < 0x00028D74u) {
-        g_C16W28D7N++;
-        Print (L"C16W28D7B[%u] a=%08x v=%02x pc=%08x r24=%08x\n",
-               g_C16W28D7N, Ea, (UINT32)Value, g_PpcContext.Pc,
-               (UINT32)g_PpcContext.Gpr[24]);
-    }
-    if (g_C16Arm != 0u && g_C16WF4FCN < 16u &&
-        Ea >= 0x68FFF4FCu && Ea < 0x68FFF500u) {
-        g_C16WF4FCN++;
-        Print (L"C16WF4FCB[%u] a=%08x v=%02x pc=%08x r24=%08x\n",
-               g_C16WF4FCN, Ea, (UINT32)Value, g_PpcContext.Pc,
-               (UINT32)g_PpcContext.Gpr[24]);
     }
     if ((g_PpcContext.Msr & PPC_MSR_DR) != 0 &&
         PpcTranslateEffective(Ea, FALSE, &Pa)) {
@@ -1958,7 +1940,21 @@ static UINT32 CpuRead16 (UINT32 A)
     }
     return ((UINT32)g_ReadByte(A) << 8) | g_ReadByte(A + 1);
 }
-static UINT32 CpuRead32 (UINT32 A) { return (CpuRead16(A) << 16) | CpuRead16(A + 2); }
+static UINT32 CpuRead32 (UINT32 A) {
+    if ((g_PpcContext.Msr & PPC_MSR_DR) == 0u &&
+        (A & 0xFFFFFFF0u) != 0x00020000u &&
+        !(A >= 0x4BF6D760u && A <= 0x4BF6D970u)) {
+        UINTN Mru = g_LastWrRegion;
+        if (Mru < PPC_MAX_GUEST_REGIONS &&
+            g_GuestRegions[Mru].Active &&
+            A >= g_GuestRegions[Mru].GuestBase &&
+            (UINT64)(A - g_GuestRegions[Mru].GuestBase) + 4u <= g_GuestRegions[Mru].Size) {
+            return __builtin_bswap32(*(volatile UINT32*)((UINTN)g_GuestRegions[Mru].HostBase +
+                                                         (A - g_GuestRegions[Mru].GuestBase)));
+        }
+    }
+    return (CpuRead16(A) << 16) | CpuRead16(A + 2);
+}
 static VOID   CpuWrite16(UINT32 A, UINT32 V) {
     if ((A >= 0x00000540u && A < 0x00000600u) ||
         (A >= 0x00000F80u && A < 0x00001000u) ||
@@ -2386,6 +2382,21 @@ static VOID   TaskStoreWatch(UINT32 A, UINT32 V, UINTN Bytes)
 }
 static VOID   CpuWrite32(UINT32 A, UINT32 V)
 {
+    if ((g_PpcContext.Msr & PPC_MSR_DR) == 0u &&
+        A >= 0x00010000u &&
+        (A & 0xFFFFFFF0u) != 0x00020000u &&
+        !(A >= 0x18000000u && A < 0x18800000u)) {
+        UINTN Mru = g_LastWrRegion;
+        if (Mru < PPC_MAX_GUEST_REGIONS &&
+            g_GuestRegions[Mru].Active &&
+            !g_GuestRegions[Mru].ReadOnly &&
+            A >= g_GuestRegions[Mru].GuestBase &&
+            (UINT64)(A - g_GuestRegions[Mru].GuestBase) + 4u <= g_GuestRegions[Mru].Size) {
+            *(volatile UINT32*)((UINTN)g_GuestRegions[Mru].HostBase +
+                                (A - g_GuestRegions[Mru].GuestBase)) = __builtin_bswap32(V);
+            return;
+        }
+    }
     if (g_C16TdbDone != 0u && g_C16W2888N < 24u &&
         A >= 0x00002880u && A <= 0x00002890u) {
         g_C16W2888N++;
@@ -5724,7 +5735,7 @@ PpcExecuteInstruction (
                    (UINTN)CpuRead32(0xF3000050u),
                    (UINTN)PpcSccHasData(), (UINTN)g_PpcContext.Msr);
         }
-        if ((Seq % 100000u) == 0u) {
+        if ((Seq & 0x3FFFFFu) == 0u) {
             Print (L"  PPCSAMPLE[%u] cur=0x%08x pc=0x%08x lr=0x%08x "
                    L"r24=0x%08x srr0=0x%08x instr=0x%08x\n",
                    (UINTN)Seq, (UINTN)CurrentAddress, (UINTN)g_PpcContext.Pc,
@@ -6935,7 +6946,8 @@ g_DrA207Land = 0;
                     if (Rc(w)) PpcSetCr0FromResult(g_PpcContext.Gpr[RT(w)]);
                 }
                 break;
-            case XO_TLBIEL:  // tlbiel (no-op)
+            case XO_TLBIEL:  // tlbiel
+                PpcTlbFlush();
                 break;
             case XO_MFMSR:  // mfmsr
                 g_PpcContext.Gpr[RT(w)] = g_PpcContext.Msr;
@@ -7269,6 +7281,7 @@ g_DrA207Land = 0;
                     UINT32 SrIdx = g_PpcContext.Gpr[RB(w)] & 0xF;
                     g_PpcContext.Spr[SrIdx] = g_PpcContext.Gpr[RS(w)];
                     g_PpcContext.Sr[SrIdx]  = g_PpcContext.Gpr[RS(w)];
+                    PpcTlbFlush();
                 }
                 break;
             case XO_DCBTST:  // dcbtst (no-op)
@@ -7301,7 +7314,8 @@ g_DrA207Land = 0;
                     if (Rc(w)) PpcSetCr0FromResult(R);
                 }
                 break;
-            case XO_TLBIE:  // tlbie (no-op)
+            case XO_TLBIE:  // tlbie
+                PpcTlbFlush();
                 break;
             case XO_LHZUX:  // lhzux
                 {
@@ -7339,7 +7353,8 @@ g_DrA207Land = 0;
             case XO_LHAX:  // lhax
                 g_PpcContext.Gpr[RT(w)] = (UINT32)(INT32)(INT16)CpuRead16(EaX(w, RA(w), RB(w)));
                 break;
-            case XO_TLBIA:  // tlbia (no-op)
+            case XO_TLBIA:  // tlbia
+                PpcTlbFlush();
                 break;
             case XO_MFTB:  // mftb / mftbu (TBR field: 268=TBL, 269=TBU)
                 {
@@ -7522,6 +7537,7 @@ g_DrA207Land = 0;
                         {
                             g_PpcContext.Spr[SPR_SDR1] = Value;
                             g_PpcContext.Sdr1 = Value;
+                            PpcTlbFlush();
                         }
                         break;
                     default:
@@ -7530,6 +7546,7 @@ g_DrA207Land = 0;
                         // decomposed block translation entry.
                         if (SprNum >= SPR_IBAT0U && SprNum <= (SPR_DBAT0U + 15)) {
                             PpcUpdateBat(SprNum);
+                            PpcTlbFlush();
                         }
                         break;
                     }
@@ -7598,6 +7615,7 @@ g_DrA207Land = 0;
                     UINT32 SrIdx = (w >> 11) & 0xF;
                     g_PpcContext.Spr[SrIdx] = g_PpcContext.Gpr[RS(w)];
                     g_PpcContext.Sr[SrIdx]  = g_PpcContext.Gpr[RS(w)];
+                    PpcTlbFlush();
                 }
                 break;
             case XO_MFSRIN:  // mfsrin
@@ -21359,7 +21377,7 @@ CpuRead32(0x00100000u),
                       g_PpcContext.Gpr[20]);
             }
         }
-        if ((Executed % 250000) == 0) {
+        if ((Executed & 0x3FFFFFu) == 0u) {
             UINTN T, Idx;
             Print(L"  TRAIL:");
             for (T = 0; T < 24 && T < TailCount; T++) {
