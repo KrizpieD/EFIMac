@@ -796,15 +796,19 @@ C16HostSpinnerTick (
     }
     g_C16SpinnerPhase = (g_C16SpinnerPhase + 1u) & 7u;
 }
-static UINT32 g_C16H898Cur[16];
-static UINT32 g_C16H898Lr[16];
-static UINT32 g_C16H898R3[16];
-static UINT32 g_C16H898R4[16];
-static UINT32 g_C16H898Ex[16];
-static UINT32 g_C16H898N = 0;
-static UINT32 g_C16H899TsgCnt = 0;
 static UINT32 g_C16H899TotBlr = 0;
 static UINT32 g_C16H900ThrowCnt = 0;
+static UINT32 g_C17FinderLoads = 0;
+static UINT32 g_C17FinderBase = 0;
+static UINT32 g_C17ThrowVa = 0;
+static UINT32 g_C17SysErrVa = 0;
+static UINT32 g_C17ExitVa = 0;
+static UINT32 g_C17BlrOff[16];
+static UINT32 g_C17BlrLr[16];
+static UINT32 g_C17BlrR3[16];
+static UINT32 g_C17BlrR4[16];
+static UINT32 g_C17BlrEx[16];
+static UINT32 g_C17TrapCnt = 0;
 static UINTN g_LastWrRegion = 0;
 static VOID
 PpcDefaultWriteByte (
@@ -6213,8 +6217,6 @@ CpuWrite32(0x0000B204, 0x40B67B60);  // ECB+0x104 HandlerReturn = DR dispatch
                     g_C16H896Arm = 0u;
                     g_C16H896FinderHit = 0u;
                     g_C16H897FbCnt = 0u;
-                    g_C16H898N = 0u;
-                    g_C16H899TsgCnt = 0u;
                     g_C16H899TotBlr = 0u;
                     g_C16H900ThrowCnt = 0u;
                     g_C16VmdRet = 0u;
@@ -14705,48 +14707,65 @@ static UINT32 RegSyscallSeen = 0;
                 continue;
             }
         }
-        if (g_C16H896Arm == 1u) {
-            if (g_C16H896FinderHit == 0u && Current >= 0x00D97570u && Current < 0x00F69570u) {
+        if (g_C16H896Arm == 1u && g_C17FinderBase != 0u) {
+            if (g_C16H896FinderHit == 0u &&
+                Current >= g_C17FinderBase && Current < g_C17FinderBase + 0x00190000u) {
                 g_C16H896FinderHit = 1u;
-                Print (L"C16H896_FINDER exec=%u cur=%08x lr=%08x r3=%08x r4=%08x\n",
-                       (UINT32)Executed, Current, (UINT32)g_PpcContext.Lr,
-                       (UINT32)g_PpcContext.Gpr[3], (UINT32)g_PpcContext.Gpr[4]);
+                Print (L"C17_FINDER_RUN exec=%u off=%06x cur=%08x lr=%08x r3=%08x\n",
+                       (UINT32)Executed, Current - g_C17FinderBase, Current,
+                       (UINT32)g_PpcContext.Lr, (UINT32)g_PpcContext.Gpr[3]);
             }
-            if (Current == 0x00F0CF44u && g_C16H900ThrowCnt < 16u) {
-                Print (L"C16H900_THROW[%u] exec=%u err=%d info=%08x lr=%08x\n",
+            if (Current == g_C17ThrowVa && g_C16H900ThrowCnt < 24u) {
+                UINT32 Lr = (UINT32)g_PpcContext.Lr;
+                UINT32 Off = (Lr >= g_C17FinderBase && Lr < g_C17FinderBase + 0x00190000u) ? (Lr - g_C17FinderBase) : 0u;
+                Print (L"C17_THROW[%u] exec=%u err=%d info=%08x lr_off=%06x lr=%08x\n",
                        g_C16H900ThrowCnt, (UINT32)Executed, (INT32)g_PpcContext.Gpr[3],
-                       (UINT32)g_PpcContext.Gpr[4], (UINT32)g_PpcContext.Lr);
+                       (UINT32)g_PpcContext.Gpr[4], Off, Lr);
                 g_C16H900ThrowCnt++;
             }
-            if (Current == 0x00F12988u || Current == 0x00F128B0u) {
-                UINT32 Cnt = (g_C16H899TsgCnt < 8u) ? g_C16H899TsgCnt : 8u;
-                UINT32 Start = (g_C16H899TsgCnt < 8u) ? 0u : (g_C16H899TsgCnt - 8u);
-                UINT32 I;
-                for (I = 0u; I < Cnt; I++) {
-                    UINT32 S = (Start + I) & 7u;
-                    Print (L"C16H900_TSG[%u] exec=%u r3=%08x task=%08x thd=%08x st=%u\n",
-                           I, g_C16H898Ex[S], g_C16H898R3[S], g_C16H898Cur[S],
-                           g_C16H898R4[S], g_C16H898Lr[S]);
-                }
-                Print (L"C16H900_EXIT kind=%s exec=%u r3=%08x lr=%08x throws=%u tsg=%u\n",
-                       (Current == 0x00F12988u) ? L"ExitToShell" : L"SysError",
+            if (Current == g_C17ExitVa || Current == g_C17SysErrVa) {
+                UINT32 Lr = (UINT32)g_PpcContext.Lr;
+                UINT32 Off = (Lr >= g_C17FinderBase && Lr < g_C17FinderBase + 0x00190000u) ? (Lr - g_C17FinderBase) : 0u;
+                g_C16H896Arm = 2u;
+                Print (L"C17_EXIT kind=%s exec=%u r3=%08x lr_off=%06x lr=%08x throws=%u blr=%u\n",
+                       (Current == g_C17ExitVa) ? L"ExitToShell" : L"SysError",
                        (UINT32)Executed, (UINT32)g_PpcContext.Gpr[3],
-                       (UINT32)g_PpcContext.Lr, g_C16H900ThrowCnt, g_C16H899TsgCnt);
-                Print (L"C16H900_DONE exit=1 blr=%u throws=%u tsg=%u fb=%u exec=%u\n",
-                       g_C16H899TotBlr, g_C16H900ThrowCnt, g_C16H899TsgCnt,
-                       g_C16H897FbCnt, (UINT32)Executed);
+                       Off, Lr, g_C16H900ThrowCnt, g_C16H899TotBlr);
+                Print (L"C17_DONE reason=exit exec=%u\n", (UINT32)Executed);
             }
-            if (Current == 0x00DA7F18u) {
-                UINT32 S = g_C16H899TsgCnt & 7u;
-                g_C16H898Ex[S]  = (UINT32)Executed;
-                g_C16H898R3[S]  = (UINT32)g_PpcContext.Gpr[3];
-                g_C16H898Cur[S] = CpuRead32 ((UINT32)g_PpcContext.Gpr[31]);
-                g_C16H898R4[S]  = (UINT32)g_PpcContext.Gpr[30];
-                g_C16H898Lr[S]  = (UINT32)CpuRead16 ((UINT32)g_PpcContext.Gpr[1] + 0x38u);
-                g_C16H899TsgCnt++;
+            if (Current == 0xDEADBEEFu || (Current != 0u && Current < 0x100u)) {
+                g_C16H896Arm = 2u;
+                Print (L"C17_WILD pc=%08x lr=%08x r3=%08x throws=%u blr=%u exec=%u\n",
+                       Current, (UINT32)g_PpcContext.Lr, (UINT32)g_PpcContext.Gpr[3],
+                       g_C16H900ThrowCnt, g_C16H899TotBlr, (UINT32)Executed);
+                Print (L"C17_DONE reason=wild exec=%u\n", (UINT32)Executed);
             }
-            if (Instr == 0x4E800020u && Current >= 0x00D97570u && Current < 0x00F69570u) {
+            if (Instr == 0x4E800020u &&
+                Current >= g_C17FinderBase && Current < g_C17FinderBase + 0x00190000u) {
+                UINT32 S17 = g_C16H899TotBlr & 15u;
+                g_C17BlrOff[S17] = Current - g_C17FinderBase;
+                g_C17BlrLr[S17]  = (UINT32)g_PpcContext.Lr;
+                g_C17BlrR3[S17]  = (UINT32)g_PpcContext.Gpr[3];
+                g_C17BlrR4[S17]  = (UINT32)g_PpcContext.Gpr[4];
+                g_C17BlrEx[S17]  = (UINT32)Executed;
                 g_C16H899TotBlr++;
+            }
+            if (Executed >= 460000000u &&
+                Current >= 0x40B60000u && Current < 0x40B70000u &&
+                (UINT32)g_PpcContext.Gpr[24] == 0x000B3212u &&
+                ((UINT32)g_PpcContext.Gpr[27] & 0xFFFFu) == 0xA9C9u &&
+                CpuRead16 (0x000B3214u) == 0x4E75u) {
+                if (g_C17TrapCnt < 8u) {
+                    Print (L"C17_H914_BYP[%u] exec=%u d1=%08x a0=%08x a1=%08x a6=%08x r1=%08x os93=%08x\n",
+                           g_C17TrapCnt, (UINT32)Executed, (UINT32)g_PpcContext.Gpr[9],
+                           (UINT32)g_PpcContext.Gpr[16], (UINT32)g_PpcContext.Gpr[17],
+                           (UINT32)g_PpcContext.Gpr[22], (UINT32)g_PpcContext.Gpr[1],
+                           CpuRead32 (0x064Cu));
+                    g_C17TrapCnt++;
+                }
+                g_PpcContext.Gpr[8]  = 0u;           /* d0 = noErr */
+                g_PpcContext.Gpr[24] = 0x000B3214u;  /* 4E75 rts */
+                g_PpcContext.Gpr[27] = 0x4E75u;
             }
         }
         if (g_C16H850Done != 0u && g_C16H855Cnt == 0u &&
@@ -22582,24 +22601,40 @@ static const UINT32 Ranges[8][2] = {
                         g_C16CdRW0[Ri]  = (Done >= 4u) ? CpuRead32 (Buf) : 0u;
                     }
                     g_C16CdReadCnt++;
-                    if (g_C16CdReadCnt == 2556u && g_C16H896Arm == 0u) {
-                        g_C16H896Arm = 1u;
-                        Print (L"C16H896_ARM exec=%u last_pos=%08x last_req=%u\n",
-                               (UINT32)Executed, Pos, Req);
-                    } else if (g_C16CdReadCnt == 2557u && g_C16H896Arm == 1u) {
-                        UINT32 Cnt = (g_C16H899TsgCnt < 8u) ? g_C16H899TsgCnt : 8u;
-                        UINT32 Start = (g_C16H899TsgCnt < 8u) ? 0u : (g_C16H899TsgCnt - 8u);
-                        UINT32 I;
-                        g_C16H896Arm = 2u;
-                        for (I = 0u; I < Cnt; I++) {
-                            UINT32 S = (Start + I) & 7u;
-                            Print (L"C16H900_TSG[%u] exec=%u r3=%08x task=%08x thd=%08x st=%u\n",
-                                   I, g_C16H898Ex[S], g_C16H898R3[S], g_C16H898Cur[S],
-                                   g_C16H898R4[S], g_C16H898Lr[S]);
+                    if (Pos == 0x02CBEE00u && Req >= 0x00100000u) {
+                        if (g_C17FinderLoads == 0u) {
+                            g_C17FinderLoads = 1u;
+                            g_C17FinderBase  = Buf + 0xB070u;
+                            g_C17ThrowVa     = g_C17FinderBase + 0x0016A964u;
+                            g_C17SysErrVa    = g_C17FinderBase + 0x001702D0u;
+                            g_C17ExitVa      = g_C17FinderBase + 0x001703A8u;
+                            g_C16H896FinderHit = 0u;
+                            g_C16H900ThrowCnt  = 0u;
+                            g_C16H899TotBlr    = 0u;
+                            g_C16H896Arm       = 1u;
+                            Print (L"C17_FINDER_LOAD[0] buf=%08x base=%08x req=%u cd=%u exec=%u\n",
+                                   Buf, g_C17FinderBase, Req, g_C16CdReadCnt, (UINT32)Executed);
+                        } else if (g_C17FinderLoads == 1u) {
+                            UINT32 Cnt = (g_C16H899TotBlr < 16u) ? g_C16H899TotBlr : 16u;
+                            UINT32 St  = (g_C16H899TotBlr < 16u) ? 0u : (g_C16H899TotBlr - 16u);
+                            UINT32 K;
+                            g_C17FinderLoads = 2u;
+                            g_C16H896Arm = 2u;
+                            for (K = 0u; K < Cnt; K++) {
+                                UINT32 S = (St + K) & 15u;
+                                Print (L"C17_BLR[%u] exec=%u off=%06x lr=%08x r3=%08x r4=%08x\n",
+                                       K, g_C17BlrEx[S], g_C17BlrOff[S], g_C17BlrLr[S],
+                                       g_C17BlrR3[S], g_C17BlrR4[S]);
+                            }
+                            for (K = 0u; K < 8u; K++) {
+                                UINT32 Ri = (g_C16CdReadCnt - 8u + K) & 7u;
+                                Print (L"C17_CD[%u] pos=%08x req=%u buf=%08x w0=%08x\n",
+                                       K, g_C16CdRPos[Ri], g_C16CdRReq[Ri], g_C16CdRBuf[Ri], g_C16CdRW0[Ri]);
+                            }
+                            Print (L"C17_FINDER_RELOAD buf=%08x req=%u cd=%u throws=%u blr=%u traps=%u exec=%u\n",
+                                   Buf, Req, g_C16CdReadCnt, g_C16H900ThrowCnt, g_C16H899TotBlr, g_C17TrapCnt, (UINT32)Executed);
+                            Print (L"C17_DONE reason=reload exec=%u\n", (UINT32)Executed);
                         }
-                        Print (L"C16H900_DONE exit=0 blr=%u throws=%u tsg=%u fb=%u pos=%08x req=%u exec=%u\n",
-                               g_C16H899TotBlr, g_C16H900ThrowCnt, g_C16H899TsgCnt, g_C16H897FbCnt,
-                               Pos, Req, (UINT32)Executed);
                     }
                 } else if (Slot == 0x68FF9240u) {
                     UINT16 Cs = (UINT16)CpuRead16 (Pb + 0x1Au);
